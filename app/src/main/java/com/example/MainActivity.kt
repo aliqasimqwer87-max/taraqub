@@ -97,6 +97,7 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.security.SecurePrefs
 import com.example.domain.ArabicNormalizer
+import com.example.ui.components.TaraqqubSplashOverlay
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.LiveBoardScreen
@@ -198,38 +199,47 @@ private fun TaraqqubAppRoot() {
         onDispose {}
     }
 
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = { handle ->
-                pendingTiktokHandle = handle
-                currentUser = Firebase.auth.currentUser
-            },
-            onOpenDeveloperTikTok = { openSafeHttpsUrl(UserProfile.DEFAULT_DEV_TIKTOK_URL) }
-        )
-    } else {
-        val uid = user.uid
-        key(uid) {
-            val viewModel: LiveSessionViewModel = viewModel(
-                key = uid,
-                factory = viewModelFactory {
-                    initializer {
-                        LiveSessionViewModel(
-                            userId = uid,
-                            displayName = user.displayName ?: "مضيف ترقب",
-                            email = user.email ?: "",
-                            initialTiktokUsername = pendingTiktokHandle,
-                            repository = TaraqqubRepository(context.applicationContext),
-                            liveGateway = DefaultTikTokLiveGateway(),
-                            securePrefs = SecurePrefs(context.applicationContext)
-                        )
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (user == null) {
+            AuthScreen(
+                onAuthSuccess = { handle ->
+                    pendingTiktokHandle = handle
+                    currentUser = Firebase.auth.currentUser
+                },
+                onOpenDeveloperTikTok = { openSafeHttpsUrl(UserProfile.DEFAULT_DEV_TIKTOK_URL) }
+            )
+        } else {
+            val uid = user.uid
+            key(uid) {
+                val viewModel: LiveSessionViewModel = viewModel(
+                    key = uid,
+                    factory = viewModelFactory {
+                        initializer {
+                            LiveSessionViewModel(
+                                userId = uid,
+                                displayName = user.displayName ?: "مضيف ترقب",
+                                email = user.email ?: "",
+                                initialTiktokUsername = pendingTiktokHandle,
+                                repository = TaraqqubRepository(context.applicationContext),
+                                liveGateway = DefaultTikTokLiveGateway(),
+                                securePrefs = SecurePrefs(context.applicationContext)
+                            )
+                        }
                     }
-                }
-            )
-            TaraqqubAuthenticatedShell(
-                viewModel = viewModel,
-                onOpenSafeHttpsUrl = openSafeHttpsUrl
-            )
+                )
+                TaraqqubAuthenticatedShell(
+                    viewModel = viewModel,
+                    onOpenSafeHttpsUrl = openSafeHttpsUrl
+                )
+            }
         }
+
+        TaraqqubSplashOverlay(
+            visible = showSplash,
+            onFinished = { showSplash = false }
+        )
     }
 }
 
@@ -374,14 +384,14 @@ private fun TaraqqubAuthenticatedShell(
                                 profile = profile,
                                 queueItems = queueItems,
                                 onConnectLive = viewModel::connectLiveStream,
-                                onStartSimulation = { user -> viewModel.startSimulationStream(user, burstMode = false) },
-                                onStartBurstSimulation = { user -> viewModel.startSimulationStream(user, burstMode = true) },
                                 onDisconnect = viewModel::disconnectStream,
                                 onStartOrResumeRound = viewModel::startOrResumeRound,
                                 onPauseRound = viewModel::pauseRound,
                                 onResetRound = viewModel::resetCurrentRound,
                                 onCompleteAndAdvance = viewModel::completeRoundAndAdvance,
-                                onNavigateToQueue = { currentDest = TaraqqubDestination.QUEUE }
+                                onNavigateToQueue = { currentDest = TaraqqubDestination.QUEUE },
+                                onSelectDisplayMode = viewModel::setWinnerDisplayMode,
+                                onSaveStreamBrand = viewModel::saveStreamBrand
                             )
 
                             TaraqqubDestination.QUEUE -> QueueScreen(
@@ -390,6 +400,7 @@ private fun TaraqqubAuthenticatedShell(
                                 privacyMaskEnabled = profile.privacyMaskInQueue,
                                 onTogglePrivacyMask = { viewModel.updateToggleSetting("privacyMaskInQueue", it) },
                                 onAddAnswer = viewModel::addQueueAnswer,
+                                onAddBulkAnswers = viewModel::addBulkQueueAnswers,
                                 onUpdateAnswer = viewModel::updateQueueAnswer,
                                 onMoveItem = viewModel::moveQueueItem,
                                 onDeleteItem = viewModel::deleteQueueItem,
@@ -412,6 +423,14 @@ private fun TaraqqubAuthenticatedShell(
                                 onToggleSetting = viewModel::updateToggleSetting,
                                 onToggleScreenPrivacy = viewModel::setScreenPrivacyEnabled,
                                 onSaveConnectionSettings = viewModel::saveConnectionSettings,
+                                onStartCalmSimulation = {
+                                    viewModel.startSimulationStream(profile.tiktokUsername, burstMode = false)
+                                    currentDest = TaraqqubDestination.LIVE
+                                },
+                                onStartBurstSimulation = {
+                                    viewModel.startSimulationStream(profile.tiktokUsername, burstMode = true)
+                                    currentDest = TaraqqubDestination.LIVE
+                                },
                                 onOpenDeveloperTikTok = { onOpenSafeHttpsUrl(profile.developerTiktokUrl) },
                                 onSignOut = {
                                     viewModel.teardownBeforeSignOut()

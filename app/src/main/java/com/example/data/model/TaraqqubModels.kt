@@ -45,6 +45,18 @@ enum class LiveConnectionStatus {
     ERROR
 }
 
+enum class WinnerDisplayMode(val label: String) {
+    PYRAMID("هرمي"),
+    SEQUENCE("تسلسلي"),
+    CHAMPION("البطل"),
+    GRID("شبكة");
+
+    companion object {
+        fun fromRaw(raw: String?): WinnerDisplayMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PYRAMID
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(

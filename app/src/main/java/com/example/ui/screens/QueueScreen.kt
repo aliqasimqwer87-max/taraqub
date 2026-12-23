@@ -30,16 +30,19 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -48,6 +51,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -64,6 +68,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.model.QueueItem
 import com.example.data.model.QueueItemStatus
+import com.example.domain.BulkQueueParser
 import com.example.ui.components.TaraqqubTactileButton
 import com.example.ui.components.formatQueueCounter
 import com.example.ui.theme.AlabasterCanvas
@@ -83,6 +88,7 @@ import com.example.ui.theme.SurfaceIvory
 import com.example.ui.theme.SurfaceSand
 import com.example.ui.theme.UmberSecondary
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueScreen(
     queueItems: List<QueueItem>,
@@ -90,6 +96,7 @@ fun QueueScreen(
     privacyMaskEnabled: Boolean,
     onTogglePrivacyMask: (Boolean) -> Unit,
     onAddAnswer: (promptLabel: String, rawAnswers: String) -> Unit,
+    onAddBulkAnswers: (rawText: String, replaceExisting: Boolean) -> Unit,
     onUpdateAnswer: (item: QueueItem, promptLabel: String, rawAnswers: String) -> Unit,
     onMoveItem: (item: QueueItem, moveUp: Boolean) -> Unit,
     onDeleteItem: (item: QueueItem) -> Unit,
@@ -97,6 +104,7 @@ fun QueueScreen(
     modifier: Modifier = Modifier
 ) {
     var showEditor by remember { mutableStateOf(false) }
+    var showBulkSheet by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<QueueItem?>(null) }
     val locallyRevealedIds = remember { mutableStateListOf<String>() }
 
@@ -129,24 +137,17 @@ fun QueueScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "طابور الإجابات",
-                                style = MaterialTheme.typography.displaySmall,
-                                color = EspressoInk
-                            )
-                            Text(
-                                text = "تعمل بالتسلسل التلقائي حتى 40 إجابة",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = UmberSecondary
-                            )
-                        }
+                        Text(
+                            text = "طابور الإجابات",
+                            style = MaterialTheme.typography.displaySmall,
+                            color = EspressoInk
+                        )
                         Surface(shape = CircleShape, color = CamelGoldSoft) {
                             Text(
                                 text = formatQueueCounter(queueItems.size, 40),
@@ -172,6 +173,16 @@ fun QueueScreen(
                             .clip(CircleShape),
                         color = PalmEmerald,
                         trackColor = SurfaceSand
+                    )
+
+                    TaraqqubTactileButton(
+                        text = "إدخال 40 كلمة دفعة واحدة",
+                        onClick = { showBulkSheet = true },
+                        leadingIcon = Icons.Filled.PlaylistAdd,
+                        containerColor = PalmEmerald,
+                        contentColor = OnEmerald,
+                        height = 50.dp,
+                        modifier = Modifier.testTag("open_bulk_import_button")
                     )
                 }
             }
@@ -253,23 +264,32 @@ fun QueueScreen(
                             ) {
                                 Icon(Icons.Filled.Lock, contentDescription = null, tint = CamelGoldDeep, modifier = Modifier.size(28.dp))
                             }
-                            Text("أضف أول إجابة إلى الطابور", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
-                            Text(
-                                "اكتب كلمة أو أكثر لنفس الجولة (مثال: بغداد، مدينة بغداد) وتبقى مخفية حتى تختار إظهارها.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = UmberSecondary
-                            )
-                            TaraqqubTactileButton(
-                                text = "إضافة إجابة جديدة",
-                                onClick = { editingItem = null; showEditor = true },
-                                leadingIcon = Icons.Filled.Add,
-                                containerColor = PalmEmerald,
-                                contentColor = OnEmerald,
-                                height = 50.dp,
-                                fillMaxWidth = false,
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                modifier = Modifier.testTag("empty_add_answer_button")
-                            )
+                            Text("الطابور فارغ", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TaraqqubTactileButton(
+                                    text = "إدخال جماعي",
+                                    onClick = { showBulkSheet = true },
+                                    leadingIcon = Icons.Filled.PlaylistAdd,
+                                    containerColor = PalmEmerald,
+                                    contentColor = OnEmerald,
+                                    height = 48.dp,
+                                    fillMaxWidth = false,
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    modifier = Modifier.testTag("empty_bulk_add_button")
+                                )
+                                TaraqqubTactileButton(
+                                    text = "سؤال واحد",
+                                    onClick = { editingItem = null; showEditor = true },
+                                    leadingIcon = Icons.Filled.Add,
+                                    containerColor = CamelGoldSoft,
+                                    contentColor = CamelGoldDeep,
+                                    borderColor = CamelGold.copy(alpha = 0.6f),
+                                    height = 48.dp,
+                                    fillMaxWidth = false,
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    modifier = Modifier.testTag("empty_add_answer_button")
+                                )
+                            }
                         }
                     }
                 }
@@ -317,7 +337,7 @@ fun QueueScreen(
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = item.promptLabel.ifBlank { "الجولة ${idx + 1}" },
+                                        text = item.promptLabel.ifBlank { "السؤال ${idx + 1}" },
                                         style = MaterialTheme.typography.titleMedium,
                                         color = EspressoInk
                                     )
@@ -388,7 +408,7 @@ fun QueueScreen(
     if (showEditor) {
         QueueItemEditorDialog(
             initialItem = editingItem,
-            defaultLabel = "الجولة ${queueItems.size + 1}",
+            defaultLabel = "السؤال ${queueItems.size + 1}",
             maskByDefault = privacyMaskEnabled,
             onDismiss = { showEditor = false },
             onSave = { label, answersText ->
@@ -398,6 +418,114 @@ fun QueueScreen(
                 showEditor = false
             }
         )
+    }
+
+    if (showBulkSheet) {
+        BulkQueueImportSheet(
+            existingCount = queueItems.size,
+            onDismiss = { showBulkSheet = false },
+            onImport = { rawText, replaceExisting ->
+                onAddBulkAnswers(rawText, replaceExisting)
+                showBulkSheet = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BulkQueueImportSheet(
+    existingCount: Int,
+    onDismiss: () -> Unit,
+    onImport: (rawText: String, replaceExisting: Boolean) -> Unit
+) {
+    var bulkInput by remember { mutableStateOf("") }
+    var replaceExisting by remember { mutableStateOf(existingCount >= 40) }
+    val parsed = remember(bulkInput) { BulkQueueParser.parseBulkEntries(bulkInput, maxItems = 40) }
+    val availableSlots = if (replaceExisting) 40 else (40 - existingCount).coerceAtLeast(0)
+    val effectiveCount = parsed.size.coerceAtMost(availableSlots)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SurfaceIvory,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "إدخال جماعي (40 كلمة)",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = EspressoInk
+                )
+                Surface(shape = CircleShape, color = CamelGoldSoft) {
+                    Text(
+                        text = formatQueueCounter(effectiveCount, availableSlots),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CamelGoldDeep,
+                        fontFamily = ReadexProFont,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = bulkInput,
+                onValueChange = { bulkInput = it },
+                label = { Text("الصق الكلمات (سطر جديد أو فاصلة ، بين كل سؤال)") },
+                placeholder = { Text("بغداد\nالبصرة\nأربيل\nالموصل\nالنجف") },
+                minLines = 5,
+                maxLines = 9,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bulk_answers_input"),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = PalmEmerald,
+                    unfocusedBorderColor = SandBorder,
+                    focusedLabelColor = PalmEmerald
+                )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "استبدال الطابور الحالي",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = EspressoInk
+                )
+                Switch(
+                    checked = replaceExisting,
+                    onCheckedChange = { replaceExisting = it },
+                    colors = SwitchDefaults.colors(checkedThumbColor = OnEmerald, checkedTrackColor = PalmEmerald),
+                    modifier = Modifier.testTag("bulk_replace_switch")
+                )
+            }
+
+            TaraqqubTactileButton(
+                text = if (effectiveCount > 0) "توزيع على $effectiveCount سؤال" else "أضف كلمة واحدة على الأقل",
+                onClick = { onImport(bulkInput, replaceExisting) },
+                enabled = effectiveCount > 0,
+                containerColor = PalmEmerald,
+                contentColor = OnEmerald,
+                height = 52.dp,
+                modifier = Modifier.testTag("confirm_bulk_import_button")
+            )
+        }
     }
 }
 
@@ -428,7 +556,7 @@ private fun QueueItemEditorDialog(
                 OutlinedTextField(
                     value = promptLabel,
                     onValueChange = { promptLabel = it.take(100) },
-                    label = { Text("عنوان الجولة (آمن للعرض على البث)") },
+                    label = { Text("عنوان السؤال (آمن للعرض)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -464,7 +592,7 @@ private fun QueueItemEditorDialog(
                 )
 
                 Text(
-                    text = if (maskInput) "الكتابة مخفية لحمايتك أثناء البث المباشر." else "يمكنك إدخال حتى 10 صيغ مقبولة لنفس الجولة.",
+                    text = if (maskInput) "الكتابة مخفية لحمايتك أثناء البث." else "حتى 10 صيغ مقبولة لنفس السؤال.",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (maskInput) CamelGoldDeep else UmberSecondary
                 )

@@ -15,8 +15,10 @@ import com.example.data.model.RoundHistory
 import com.example.data.model.RoundMode
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.model.WinnerDisplayMode
 import com.example.data.security.SecurePrefs
 import com.example.domain.ArabicNormalizer
+import com.example.domain.BulkQueueParser
 import com.example.domain.LiveMatchEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -60,7 +62,10 @@ data class LiveBoardState(
     val activeRelayLabel: String = "",
     val activeRelayLatencyMs: Long = 0L,
     val isReconnecting: Boolean = false,
-    val reconnectAttempt: Int = 0
+    val reconnectAttempt: Int = 0,
+    val winnerDisplayMode: WinnerDisplayMode = WinnerDisplayMode.PYRAMID,
+    val streamBrandName: String = "",
+    val streamLogoPath: String = ""
 )
 
 /**
@@ -148,7 +153,10 @@ class LiveSessionViewModel(
         LiveBoardState(
             connectedUsername = ArabicNormalizer.sanitizeTikTokUsername(initialTiktokUsername),
             bridgeApiKeySet = securePrefs.getBridgeApiKey().isNotBlank(),
-            screenPrivacyEnabled = securePrefs.isScreenPrivacyEnabled()
+            screenPrivacyEnabled = securePrefs.isScreenPrivacyEnabled(),
+            winnerDisplayMode = securePrefs.getWinnerDisplayMode(),
+            streamBrandName = securePrefs.getStreamBrandName(),
+            streamLogoPath = securePrefs.getStreamLogoPath()
         )
     )
     val liveState: StateFlow<LiveBoardState> = _liveState.asStateFlow()
@@ -450,7 +458,7 @@ class LiveSessionViewModel(
             try {
                 repository.updateQueueItem(completedItem.id, status = QueueItemStatus.COMPLETED)
                 repository.saveCompletedRound(
-                    promptLabel = completedItem.promptLabel.ifBlank { "الجولة ${safeIdx + 1}" },
+                    promptLabel = completedItem.promptLabel.ifBlank { "السؤال ${safeIdx + 1}" },
                     revealedAnswer = completedItem.answers.joinToString(" / "),
                     tiktokUsername = streamUser,
                     totalParticipants = processedCount,
@@ -482,7 +490,7 @@ class LiveSessionViewModel(
         viewModelScope.launch {
             repository.updateQueueItem(nextItem.id, status = QueueItemStatus.ACTIVE)
         }
-        _messages.tryEmit("تم حفظ الجولة والانتقال إلى (${nextIdx + 1} من ${list.size})")
+        _messages.tryEmit("تم حفظ السؤال والانتقال إلى (${nextIdx + 1} من ${list.size})")
     }
 
     fun selectQueueIndex(index: Int) {
@@ -501,10 +509,53 @@ class LiveSessionViewModel(
         }
     }
 
+    fun setWinnerDisplayMode(mode: WinnerDisplayMode) {
+        securePrefs.setWinnerDisplayMode(mode)
+        _liveState.update { it.copy(winnerDisplayMode = mode) }
+    }
+
+    fun saveStreamBrand(name: String, logoPath: String?) {
+        val cleanName = ArabicNormalizer.sanitizeDisplayText(name, 36)
+        securePrefs.setStreamBrandName(cleanName)
+        if (logoPath != null) {
+            securePrefs.setStreamLogoPath(logoPath)
+        }
+        _liveState.update { current ->
+            current.copy(
+                streamBrandName = cleanName,
+                streamLogoPath = logoPath ?: current.streamLogoPath
+            )
+        }
+        _messages.tryEmit("تم تحديث واجهة البث")
+    }
+
+    fun addBulkQueueAnswers(rawInput: String, replaceExisting: Boolean) {
+        val parsed = BulkQueueParser.parseBulkEntries(rawInput, maxItems = 40)
+        if (parsed.isEmpty()) {
+            _messages.tryEmit("اكتب كلمة واحدة على الأقل (افصل بسطر جديد أو فاصلة)")
+            return
+        }
+        val smart = currentProfile().smartArabicMatch
+        viewModelScope.launch {
+            repository.addBulkQueueItems(
+                entries = parsed,
+                replaceExisting = replaceExisting,
+                smartArabic = smart
+            ).onSuccess { count ->
+                if (replaceExisting) {
+                    _liveState.update { it.copy(activeQueueIndex = 0, winners = emptyList(), processedCommentsCount = 0) }
+                }
+                _messages.tryEmit("تم توزيع $count إجابة على $count سؤال بنجاح")
+            }.onFailure {
+                _messages.tryEmit(it.localizedMessage ?: "تعذّر حفظ الإجابات")
+            }
+        }
+    }
+
     fun addQueueAnswer(promptLabel: String, rawAnswersInput: String) {
         val list = currentQueueItems()
         if (list.size >= 40) {
-            _messages.tryEmit("وصل الطابور للحد الأقصى (40 إجابة)")
+            _messages.tryEmit("وصل الطابور للحد الأقصى (40 سؤالاً)")
             return
         }
         val answers = rawAnswersInput
@@ -525,13 +576,13 @@ class LiveSessionViewModel(
         viewModelScope.launch {
             repository.addQueueItem(
                 orderIndex = safeOrder,
-                promptLabel = ArabicNormalizer.sanitizeDisplayText(promptLabel, 80).ifBlank { "الجولة ${list.size + 1}" },
+                promptLabel = ArabicNormalizer.sanitizeDisplayText(promptLabel, 80).ifBlank { "السؤال ${list.size + 1}" },
                 answers = answers,
                 smartArabic = smart
             ).onSuccess {
-                _messages.tryEmit("أُضيفت الإجابة إلى الطابور (${list.size + 1} من 40)")
+                _messages.tryEmit("أُضيف السؤال (${list.size + 1} من 40)")
             }.onFailure {
-                _messages.tryEmit(it.localizedMessage ?: "تعذّر حفظ الإجابة")
+                _messages.tryEmit(it.localizedMessage ?: "تعذّر حفظ السؤال")
             }
         }
     }

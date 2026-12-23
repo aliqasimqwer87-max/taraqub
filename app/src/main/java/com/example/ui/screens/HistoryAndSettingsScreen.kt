@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -35,7 +36,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -130,36 +131,11 @@ fun HistoryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
-                    Text("سجل الجولات", style = MaterialTheme.typography.displaySmall, color = EspressoInk)
-                    Text(
-                        text = "${visibleRounds.size} جولة نشطة • تُحذف تلقائياً بعد 30 دقيقة",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = UmberSecondary
-                    )
-                }
-                Surface(shape = CircleShape, color = CamelGoldSoft) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = CamelGoldDeep, modifier = Modifier.size(15.dp))
-                        Text(
-                            text = "30 د",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CamelGoldDeep,
-                            fontFamily = ReadexProFont,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
+            Text(
+                text = "سجل الأسئلة",
+                style = MaterialTheme.typography.displaySmall,
+                color = EspressoInk
+            )
         }
 
         if (visibleRounds.isEmpty()) {
@@ -176,12 +152,7 @@ fun HistoryScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Filled.History, contentDescription = null, tint = CamelGold, modifier = Modifier.size(36.dp))
-                        Text("لا توجد جولات خلال آخر 30 دقيقة", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
-                        Text(
-                            "تُحفظ أسماء الفائزين فقط لمدة نصف ساعة ثم تُمسح تلقائياً للحفاظ على الخصوصية.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = UmberSecondary
-                        )
+                        Text("لا توجد أسئلة محفوظة", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
                     }
                 }
             }
@@ -211,9 +182,9 @@ fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(round.promptLabel.ifBlank { "جولة مكتملة" }, style = MaterialTheme.typography.titleMedium, color = EspressoInk)
+                                Text(round.promptLabel.ifBlank { "سؤال مكتمل" }, style = MaterialTheme.typography.titleMedium, color = EspressoInk)
                                 Text(
-                                    text = "تنتهي خلال $remainingMinutes دقيقة",
+                                    text = "$remainingMinutes دقيقة متبقية",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SandstoneMuted
                                 )
@@ -231,7 +202,7 @@ fun HistoryScreen(
                                     )
                                 }
                                 IconButton(onClick = { onDeleteRound(round.id) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الجولة", tint = SandstoneMuted)
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف السؤال", tint = SandstoneMuted)
                                 }
                             }
                         }
@@ -239,7 +210,7 @@ fun HistoryScreen(
                         HorizontalDivider(color = DividerSand)
 
                         if (winners.isEmpty()) {
-                            Text("لم يُسجّل فائزون في هذه الجولة.", style = MaterialTheme.typography.bodySmall, color = SandstoneMuted)
+                            Text("لم يُسجّل فائزون", style = MaterialTheme.typography.bodySmall, color = SandstoneMuted)
                         } else {
                             winners.take(5).forEach { w ->
                                 Row(
@@ -305,6 +276,8 @@ fun SettingsScreen(
     onToggleSetting: (key: String, value: Boolean) -> Unit,
     onToggleScreenPrivacy: (Boolean) -> Unit,
     onSaveConnectionSettings: (tiktokUser: String, wssUrl: String, devUrl: String, apiKey: String) -> Unit,
+    onStartCalmSimulation: () -> Unit,
+    onStartBurstSimulation: () -> Unit,
     onOpenDeveloperTikTok: () -> Unit,
     onSignOut: () -> Unit,
     onDeleteAllData: () -> Unit,
@@ -314,6 +287,7 @@ fun SettingsScreen(
     var wssUrlDraft by remember(profile.wssBridgeUrl) { mutableStateOf(profile.wssBridgeUrl) }
     var apiKeyDraft by remember(initialApiKey) { mutableStateOf(initialApiKey) }
     var showApiKey by remember { mutableStateOf(false) }
+    var showTestsTab by remember { mutableStateOf(false) }
     var showPrivateTab by remember { mutableStateOf(false) }
     var showServerTab by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -326,16 +300,8 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Clean header — ZERO email or personal handle exposed!
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("الإعدادات", style = MaterialTheme.typography.displaySmall, color = EspressoInk)
-                Text(
-                    text = "مظهر آمن للعرض أثناء البث المباشر",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = UmberSecondary
-                )
-            }
+            Text("الإعدادات", style = MaterialTheme.typography.displaySmall, color = EspressoInk)
         }
 
         // Shareable Automatic Multi-Server Speed Card (no URLs or keys shown)
@@ -421,7 +387,7 @@ fun SettingsScreen(
                     HorizontalDivider(color = DividerSand)
                     ToggleRow(
                         title = "الانتقال التلقائي",
-                        subtitle = "يجهّز الجولة التالية مباشرة بعد الحفظ",
+                        subtitle = "يجهّز السؤال التالي بعد الحفظ",
                         checked = profile.autoAdvanceQueue,
                         onCheckedChange = { onToggleSetting("autoAdvanceQueue", it) }
                     )
@@ -429,7 +395,95 @@ fun SettingsScreen(
             }
         }
 
-        // Featured Iraqi Developer Card with custom artwork emblem
+        // Dedicated isolated tab for Simulation & Stress Tests (removed from main live sheet!)
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(),
+                shape = RoundedCornerShape(22.dp),
+                color = SurfaceIvory,
+                border = BorderStroke(1.dp, if (showTestsTab) OchreWarning.copy(alpha = 0.55f) else SandBorder)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showTestsTab = !showTestsTab }
+                            .padding(vertical = 2.dp)
+                            .testTag("toggle_test_tools_tab"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(OchreSoft, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Science, contentDescription = null, tint = OchreWarning, modifier = Modifier.size(18.dp))
+                            }
+                            Text(
+                                text = "أدوات الاختبار والتجربة",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = EspressoInk
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showTestsTab) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = "عرض أدوات الاختبار",
+                            tint = UmberSecondary
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showTestsTab,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TaraqqubTactileButton(
+                                text = "تجربة هادئة",
+                                onClick = onStartCalmSimulation,
+                                leadingIcon = Icons.Filled.Science,
+                                containerColor = CamelGoldSoft,
+                                contentColor = CamelGoldDeep,
+                                borderColor = CamelGold.copy(alpha = 0.6f),
+                                height = 50.dp,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_start_simulation_button")
+                            )
+
+                            TaraqqubTactileButton(
+                                text = "اختبار زخم",
+                                onClick = onStartBurstSimulation,
+                                leadingIcon = Icons.Filled.Bolt,
+                                containerColor = PalmEmeraldSoft,
+                                contentColor = PalmEmerald,
+                                borderColor = PalmEmerald.copy(alpha = 0.35f),
+                                height = 50.dp,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_start_burst_simulation_button")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Featured Iraqi Developer Card with generous full-width Arabic typography
         item {
             DeveloperAttributionFooter(
                 onOpenTikTok = onOpenDeveloperTikTok,

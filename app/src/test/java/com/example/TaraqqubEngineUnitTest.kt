@@ -113,4 +113,32 @@ class TaraqqubEngineUnitTest {
         assertTrue(candidates.none { it.startsWith("ws://") || it.startsWith("https://") })
         assertEquals(3, candidates.size)
     }
+
+    @Test
+    fun bulkQueueParser_splits40AnswersSupportsSynonymsAndCapsAt40() {
+        val raw = (1..48).joinToString("\n") { idx ->
+            if (idx == 2) "بغداد | مدينة بغداد\u202E" else "كلمة$idx"
+        }
+        val parsed = com.example.domain.BulkQueueParser.parseBulkEntries(raw, maxItems = 40)
+        assertEquals(40, parsed.size)
+        assertEquals(listOf("كلمة1"), parsed[0])
+        assertEquals(listOf("بغداد", "مدينة بغداد"), parsed[1])
+        assertEquals(listOf("كلمة40"), parsed[39])
+    }
+
+    @Test
+    fun winnerDisplayMode_parsesAndFallsBackToPyramid() {
+        assertEquals(
+            com.example.data.model.WinnerDisplayMode.SEQUENCE,
+            com.example.data.model.WinnerDisplayMode.fromRaw("SEQUENCE")
+        )
+        assertEquals(
+            com.example.data.model.WinnerDisplayMode.GRID,
+            com.example.data.model.WinnerDisplayMode.fromRaw("grid")
+        )
+        assertEquals(
+            com.example.data.model.WinnerDisplayMode.PYRAMID,
+            com.example.data.model.WinnerDisplayMode.fromRaw("unknown")
+        )
+    }
 }

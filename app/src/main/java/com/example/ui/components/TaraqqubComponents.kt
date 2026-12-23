@@ -507,19 +507,7 @@ fun HeritageWinnerPodium(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .background(PalmEmerald, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = "إجابة صحيحة",
-                                tint = OnEmerald,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+                        RankNumberBadge(rank = w.rank, size = 28.dp)
 
                         if (showAvatars) {
                             SmallAvatar(w.avatarUrl, w.displayName, PalmEmerald, 30.dp)
@@ -807,9 +795,9 @@ fun DeveloperAttributionFooter(
                 .fillMaxWidth()
                 .clickable(onClick = onOpenTikTok)
                 .testTag("developer_attribution_card"),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = PalmEmerald,
-            border = BorderStroke(1.2.dp, CamelGold.copy(alpha = 0.5f)),
+            border = BorderStroke(1.3.dp, CamelGold.copy(alpha = 0.55f)),
             shadowElevation = 6.dp
         ) {
             Box(
@@ -824,58 +812,62 @@ fun DeveloperAttributionFooter(
                             )
                         )
                     )
-                    .padding(16.dp)
+                    .padding(horizontal = 20.dp, vertical = 20.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .shadow(6.dp, CircleShape)
-                            .clip(CircleShape)
-                            .border(2.dp, CamelGold, CircleShape)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_dev_rabiee_badge_1798051490312),
-                            contentDescription = "شعار المطور ربيع العراقي",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .shadow(6.dp, CircleShape)
+                                .clip(CircleShape)
+                                .border(2.2.dp, CamelGold, CircleShape)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_dev_rabiee_badge_1798051490312),
+                                contentDescription = "شعار المطور ربيع العراقي",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = "من تطوير ربيع العراقي",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = OnEmerald,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "تواصل عبر الصفحة الرسمية على تيك توك",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OnEmerald.copy(alpha = 0.78f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "من تطوير ربيع العراقي",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = OnEmerald,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2
+                            )
+                            Text(
+                                text = "الصفحة الرسمية على تيك توك",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnEmerald.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     TaraqqubTactileButton(
-                        text = "تيك توك",
+                        text = "فتح حساب تيك توك",
                         onClick = onOpenTikTok,
                         trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
                         containerColor = CamelGold,
                         contentColor = OnEmerald,
                         lipColor = Color(0xFF9F361C),
-                        height = 46.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        fillMaxWidth = false,
+                        height = 50.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         modifier = Modifier.testTag("open_developer_tiktok_button")
                     )
                 }
@@ -887,60 +879,64 @@ fun DeveloperAttributionFooter(
                 .fillMaxWidth()
                 .clickable(onClick = onOpenTikTok)
                 .testTag("developer_attribution_card"),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             color = SurfaceIvory,
             border = BorderStroke(1.dp, SandBorder),
-            shadowElevation = 1.dp
+            shadowElevation = 2.dp
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, CamelGold.copy(alpha = 0.8f), CircleShape)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_dev_rabiee_badge_1798051490312),
-                        contentDescription = "شعار المطور ربيع العراقي",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        text = "من تطوير ربيع العراقي",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = PalmEmerald,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "حساب المطور على تيك توك",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = UmberSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .border(1.8.dp, CamelGold.copy(alpha = 0.85f), CircleShape)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_dev_rabiee_badge_1798051490312),
+                            contentDescription = "شعار المطور ربيع العراقي",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "من تطوير ربيع العراقي",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = PalmEmerald,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2
+                        )
+                        Text(
+                            text = "حساب المطور على تيك توك",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = UmberSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 TaraqqubTactileButton(
-                    text = "تيك توك",
+                    text = "فتح حساب تيك توك",
                     onClick = onOpenTikTok,
                     trailingIcon = Icons.AutoMirrored.Filled.OpenInNew,
                     containerColor = CamelGoldSoft,
                     contentColor = CamelGoldDeep,
                     borderColor = CamelGold.copy(alpha = 0.65f),
-                    height = 46.dp,
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    fillMaxWidth = false,
+                    height = 48.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     modifier = Modifier.testTag("open_developer_tiktok_button")
                 )
             }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.example.data.model.WinnerDisplayMode
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -66,7 +68,45 @@ class SecurePrefs(context: Context) {
         prefs.edit().putBoolean(KEY_SCREEN_PRIVACY, enabled).apply()
     }
 
+    fun getWinnerDisplayMode(): WinnerDisplayMode =
+        WinnerDisplayMode.fromRaw(prefs.getString(KEY_WINNER_DISPLAY_MODE, null))
+
+    fun setWinnerDisplayMode(mode: WinnerDisplayMode) {
+        prefs.edit().putString(KEY_WINNER_DISPLAY_MODE, mode.name).apply()
+    }
+
+    fun getStreamBrandName(): String =
+        prefs.getString(KEY_STREAM_BRAND_NAME, "").orEmpty()
+
+    fun setStreamBrandName(name: String) {
+        val clean = name.trim().take(36)
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_STREAM_BRAND_NAME).apply()
+        } else {
+            prefs.edit().putString(KEY_STREAM_BRAND_NAME, clean).apply()
+        }
+    }
+
+    fun getStreamLogoPath(): String =
+        prefs.getString(KEY_STREAM_LOGO_PATH, "").orEmpty()
+
+    fun setStreamLogoPath(path: String) {
+        val oldPath = getStreamLogoPath()
+        if (oldPath.isNotBlank() && oldPath != path) {
+            runCatching { File(oldPath).delete() }
+        }
+        if (path.isBlank()) {
+            prefs.edit().remove(KEY_STREAM_LOGO_PATH).apply()
+        } else {
+            prefs.edit().putString(KEY_STREAM_LOGO_PATH, path).apply()
+        }
+    }
+
     fun clearAll() {
+        val logoPath = getStreamLogoPath()
+        if (logoPath.isNotBlank()) {
+            runCatching { File(logoPath).delete() }
+        }
         prefs.edit().clear().apply()
         deleteKeyStoreEntry()
     }
@@ -102,6 +142,9 @@ class SecurePrefs(context: Context) {
         private const val PREFS_NAME = "taraqqub_secure_prefs"
         private const val KEY_BRIDGE_TOKEN = "bridge_api_key_enc"
         private const val KEY_SCREEN_PRIVACY = "screen_privacy_flag_secure"
+        private const val KEY_WINNER_DISPLAY_MODE = "winner_display_mode"
+        private const val KEY_STREAM_BRAND_NAME = "stream_brand_name"
+        private const val KEY_STREAM_LOGO_PATH = "stream_logo_path"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "taraqqub_aes_gcm_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

@@ -206,6 +206,76 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    /**
+     * Atomically distributes up to 40 answer entries across numbered questions (السؤال 1 .. السؤال 40)
+     * in a single Firestore batch write complying with existing security rules.
+     */
+    suspend fun addBulkQueueItems(
+        entries: List<List<String>>,
+        replaceExisting: Boolean,
+        smartArabic: Boolean
+    ): Result<Int> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/answer_queue"
+        return try {
+            val uid = requireUserId()
+            require(entries.isNotEmpty()) { "أدخل كلمة واحدة على الأقل" }
+
+            val existingSnap = queueCollection(uid).get().await()
+            val batch = db.batch()
+            val occupied = mutableSetOf<Int>()
+
+            if (replaceExisting) {
+                existingSnap.documents.forEach { batch.delete(it.reference) }
+            } else {
+                existingSnap.documents.forEach { doc ->
+                    val idx = doc.getLong("orderIndex")?.toInt()
+                    if (idx != null && idx in 0..39) occupied.add(idx)
+                }
+            }
+
+            val freeSlots = (0..39).filter { it !in occupied }
+            var createdCount = 0
+
+            for (entry in entries) {
+                if (createdCount >= freeSlots.size) break
+                val cleanAnswers = entry
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .take(10)
+                if (cleanAnswers.isEmpty()) continue
+
+                val slot = freeSlots[createdCount]
+                val normalized = cleanAnswers.map {
+                    ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }
+                }
+                val docRef = queueCollection(uid).document()
+                path = docRef.path
+                val payload = mapOf(
+                    "userId" to uid,
+                    "orderIndex" to slot.toLong(),
+                    "promptLabel" to "السؤال ${slot + 1}",
+                    "answers" to cleanAnswers,
+                    "normalizedAnswers" to normalized,
+                    "status" to QueueItemStatus.WAITING.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                batch.set(docRef, payload)
+                createdCount++
+            }
+
+            require(createdCount > 0) { "الطابور ممتلئ (40 سؤالاً) — اختر استبدال الطابور" }
+            batch.commit().await()
+            Result.success(createdCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateQueueItem(
         itemId: String,
         promptLabel: String? = null,
