@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,13 +62,19 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.domain.ArabicNormalizer
 import com.example.ui.components.DeveloperAttributionFooter
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.LiveCoral
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.SurfaceCardBorder
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.AlabasterCanvas
+import com.example.ui.theme.CamelGold
+import com.example.ui.theme.CamelGoldSoft
+import com.example.ui.theme.EspressoInk
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonSoft
+import com.example.ui.theme.OnEmerald
+import com.example.ui.theme.PalmEmerald
+import com.example.ui.theme.SandBorder
+import com.example.ui.theme.SandstoneMuted
+import com.example.ui.theme.SurfaceIvory
+import com.example.ui.theme.SurfaceSand
+import com.example.ui.theme.UmberSecondary
 
 @Composable
 fun AuthScreen(
@@ -98,9 +105,9 @@ fun AuthScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF0D172B),
-                        ObsidianBackground,
-                        Color(0xFF070A12)
+                        Color(0xFFFAF6EE),
+                        AlabasterCanvas,
+                        Color(0xFFEDE4D2)
                     )
                 )
             )
@@ -117,18 +124,19 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Brand emblem
+            // Heritage Emblem
             Box(
                 modifier = Modifier
                     .size(104.dp)
+                    .shadow(12.dp, RoundedCornerShape(28.dp), ambientColor = PalmEmerald.copy(alpha = 0.25f))
                     .clip(RoundedCornerShape(28.dp))
-                    .border(1.5.dp, ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+                    .border(2.dp, CamelGold.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.taraqqub_icon_fg),
-                    contentDescription = "شعار تطبيق ترقب",
+                    contentDescription = "شعار تطبيق ترقّب",
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -140,41 +148,41 @@ fun AuthScreen(
                 Text(
                     text = "ترقّب",
                     style = MaterialTheme.typography.displayLarge,
-                    color = ElectricCyan
+                    color = EspressoInk
                 )
                 Text(
-                    text = "رصد إجابات تيك توك لايف بأقصى سرعة وأعلى حماية للبث",
+                    text = "منصة مسابقات تيك توك لايف بأقصى سرعة وأعلى حماية للبث",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = TextSecondary,
+                    color = UmberSecondary,
                     textAlign = TextAlign.Center
                 )
             }
 
-            // Feature Highlights
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                HighlightPill(Icons.Filled.Bolt, "سرعة لحظية", Modifier.weight(1f))
-                HighlightPill(Icons.Filled.Lock, "إخفاء الإجابة", Modifier.weight(1f))
-                HighlightPill(Icons.Filled.Shield, "حماية Gmail", Modifier.weight(1f))
+                HeritagePill(Icons.Filled.Bolt, "رصد لحظي", Modifier.weight(1f))
+                HeritagePill(Icons.Filled.Lock, "إخفاء الإجابة", Modifier.weight(1f))
+                HeritagePill(Icons.Filled.Shield, "توثيق Gmail", Modifier.weight(1f))
             }
 
-            // Login Card
+            // Editorial Sign-in Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = SurfaceElevated,
-                border = BorderStroke(1.dp, SurfaceCardBorder)
+                shape = RoundedCornerShape(26.dp),
+                color = SurfaceIvory,
+                border = BorderStroke(1.dp, SandBorder),
+                shadowElevation = 6.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
-                        text = "إعداد البث وتسجيل الدخول",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "تسجيل الدخول وبدء البث",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = EspressoInk
                     )
 
                     OutlinedTextField(
@@ -183,19 +191,19 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("auth_tiktok_username_input"),
-                        label = { Text("اسم مستخدم تيك توك للبث (اختياري الآن)") },
-                        placeholder = { Text("مثال: rabie_live") },
+                        label = { Text("اسم مستخدم تيك توك (اختياري الآن)") },
+                        placeholder = { Text("rabie_live") },
                         leadingIcon = {
-                            Icon(Icons.Filled.AlternateEmail, contentDescription = null, tint = ElectricCyan)
+                            Icon(Icons.Filled.AlternateEmail, contentDescription = null, tint = PalmEmerald)
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = SurfaceCardBorder,
-                            focusedLabelColor = ElectricCyan,
-                            unfocusedLabelColor = TextSecondary,
-                            cursorColor = ElectricCyan
+                            focusedBorderColor = PalmEmerald,
+                            unfocusedBorderColor = SandBorder,
+                            focusedLabelColor = PalmEmerald,
+                            unfocusedLabelColor = UmberSecondary,
+                            cursorColor = PalmEmerald
                         )
                     )
 
@@ -226,21 +234,21 @@ fun AuthScreen(
                             .testTag("google_signin_button"),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ElectricCyan,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            containerColor = PalmEmerald,
+                            contentColor = OnEmerald
                         )
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = OnEmerald,
                                 strokeWidth = 2.5.dp
                             )
                         } else {
                             Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "تسجيل الدخول بحساب Google / Gmail",
+                                text = "الدخول بحساب Google / Gmail",
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
@@ -249,27 +257,27 @@ fun AuthScreen(
                     if (errorMessage != null) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = LiveCoral.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f))
+                            color = LiveCrimsonSoft,
+                            border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.3f))
                         ) {
                             Text(
                                 text = errorMessage ?: "",
                                 modifier = Modifier.padding(12.dp),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = LiveCoral
+                                color = LiveCrimson
                             )
                         }
                     }
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF0C1423)
+                        color = SurfaceSand.copy(alpha = 0.6f)
                     ) {
                         Text(
-                            text = "لحماية الحسابات من البريد الوهمي، يتم التوثيق عبر حساب Google / Gmail المعتمد فقط. يمكنك ربط خادم تيك توك لايف المشفّر (wss://) من الإعدادات أو تجربة وضع المحاكاة فور الدخول.",
+                            text = "لحماية الحسابات من البريد الوهمي، يتم التحقق عبر حساب Google / Gmail المعتمد حصراً.",
                             modifier = Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
+                            color = SandstoneMuted
                         )
                     }
                 }
@@ -283,7 +291,7 @@ fun AuthScreen(
 }
 
 @Composable
-private fun HighlightPill(
+private fun HeritagePill(
     icon: ImageVector,
     text: String,
     modifier: Modifier = Modifier
@@ -291,17 +299,17 @@ private fun HighlightPill(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = SurfaceElevated,
-        border = BorderStroke(1.dp, SurfaceCardBorder)
+        color = SurfaceIvory,
+        border = BorderStroke(1.dp, SandBorder)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(14.dp))
+            Icon(icon, contentDescription = null, tint = CamelGold, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(text, style = MaterialTheme.typography.labelSmall, color = EspressoInk)
         }
     }
 }

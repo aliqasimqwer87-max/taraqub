@@ -28,14 +28,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,12 +48,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,21 +63,30 @@ import coil.compose.AsyncImage
 import com.example.data.model.AnswerVisibilityState
 import com.example.data.model.LiveConnectionStatus
 import com.example.data.model.MatchedWinner
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.EmeraldContainer
-import com.example.ui.theme.EmeraldMatch
-import com.example.ui.theme.LiveCoral
-import com.example.ui.theme.LiveCoralContainer
+import com.example.ui.theme.CamelGold
+import com.example.ui.theme.CamelGoldDeep
+import com.example.ui.theme.CamelGoldGlow
+import com.example.ui.theme.CamelGoldSoft
+import com.example.ui.theme.DividerSand
+import com.example.ui.theme.EspressoInk
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonSoft
+import com.example.ui.theme.OchreSoft
+import com.example.ui.theme.OchreWarning
+import com.example.ui.theme.OnEmerald
+import com.example.ui.theme.PalmEmerald
+import com.example.ui.theme.PalmEmeraldSoft
 import com.example.ui.theme.RankBronze
-import com.example.ui.theme.RankGold
-import com.example.ui.theme.RankGoldContainer
+import com.example.ui.theme.RankBronzeSoft
 import com.example.ui.theme.RankSilver
+import com.example.ui.theme.RankSilverSoft
 import com.example.ui.theme.ReadexProFont
-import com.example.ui.theme.SurfaceCardBorder
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.SandBorder
+import com.example.ui.theme.SandstoneMuted
+import com.example.ui.theme.SurfaceIvory
+import com.example.ui.theme.SurfaceSand
+import com.example.ui.theme.UmberSecondary
+import com.example.ui.theme.YearOfTheCamelFont
 
 @Composable
 fun LiveStatusBadge(
@@ -85,16 +97,16 @@ fun LiveStatusBadge(
     val pulseAlpha by infiniteTransition.animateFloat(
         initialValue = 1f,
         targetValue = 0.35f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
         label = "pulse_alpha"
     )
 
     val (label, dotColor, bgColor) = when (status) {
-        LiveConnectionStatus.CONNECTED_LIVE -> Triple("مباشر الآن", LiveCoral, LiveCoralContainer)
-        LiveConnectionStatus.CONNECTED_SIMULATION -> Triple("وضع تجربة", WarningAmber, Color(0xFF332609))
-        LiveConnectionStatus.CONNECTING -> Triple("جارٍ الاتصال...", ElectricCyan, SurfaceElevated)
-        LiveConnectionStatus.ERROR -> Triple("تنبيه اتصال", LiveCoral, LiveCoralContainer)
-        LiveConnectionStatus.DISCONNECTED -> Triple("غير متصل", TextMuted, SurfaceElevated)
+        LiveConnectionStatus.CONNECTED_LIVE -> Triple("مباشر", LiveCrimson, LiveCrimsonSoft)
+        LiveConnectionStatus.CONNECTED_SIMULATION -> Triple("تجربة", OchreWarning, OchreSoft)
+        LiveConnectionStatus.CONNECTING -> Triple("جارٍ الربط", PalmEmerald, PalmEmeraldSoft)
+        LiveConnectionStatus.ERROR -> Triple("تنبيه", LiveCrimson, LiveCrimsonSoft)
+        LiveConnectionStatus.DISCONNECTED -> Triple("غير متصل", UmberSecondary, SurfaceSand)
     }
 
     val isPulsing = status == LiveConnectionStatus.CONNECTED_LIVE ||
@@ -105,7 +117,7 @@ fun LiveStatusBadge(
         modifier = modifier,
         color = bgColor,
         shape = CircleShape,
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.28f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -129,8 +141,8 @@ fun LiveStatusBadge(
 }
 
 /**
- * Broadcast-Safe Answer Shield Card:
- * Answers remain strictly hidden by default so TikTok Live viewers cannot cheat.
+ * Camel Heritage Spoiler-Safe Answer Vault Card:
+ * Warm ivory card with delicate gold border; keeps answers hidden on broadcast until host chooses to reveal.
  */
 @Composable
 fun BroadcastSafeAnswerCard(
@@ -142,205 +154,455 @@ fun BroadcastSafeAnswerCard(
     onPeekingChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isVisibleToScreen = visibility != AnswerVisibilityState.MASKED
+    val isVisible = visibility != AnswerVisibilityState.MASKED
     val borderColor = when (visibility) {
-        AnswerVisibilityState.MASKED -> SurfaceCardBorder
-        AnswerVisibilityState.PEEKING -> WarningAmber.copy(alpha = 0.8f)
-        AnswerVisibilityState.REVEALED -> EmeraldMatch.copy(alpha = 0.85f)
+        AnswerVisibilityState.MASKED -> CamelGold.copy(alpha = 0.65f)
+        AnswerVisibilityState.PEEKING -> OchreWarning
+        AnswerVisibilityState.REVEALED -> PalmEmerald
     }
 
-    Surface(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = SurfaceElevated,
-        border = BorderStroke(1.5.dp, borderColor),
-        tonalElevation = 4.dp
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
+        Surface(
             modifier = Modifier
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF17243A),
-                            Color(0xFF0E1626)
-                        )
-                    )
-                )
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxWidth()
+                .shadow(elevation = 10.dp, shape = RoundedCornerShape(24.dp), ambientColor = CamelGold.copy(alpha = 0.18f), spotColor = CamelGold.copy(alpha = 0.16f)),
+            shape = RoundedCornerShape(24.dp),
+            color = SurfaceIvory,
+            border = BorderStroke(1.2.dp, borderColor)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Top metadata row inside vault card
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (isVisibleToScreen) Icons.Filled.Visibility else Icons.Filled.Lock,
-                        contentDescription = if (isVisibleToScreen) "الإجابة ظاهرة" else "الإجابة مخفية عن البث",
-                        tint = if (isVisibleToScreen) EmeraldMatch else ElectricCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
                     Text(
                         text = promptLabel.ifBlank { "الجولة الحالية" },
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = UmberSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        shape = CircleShape,
+                        color = CamelGoldSoft
+                    ) {
+                        Text(
+                            text = roundIndexDisplay,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CamelGoldDeep,
+                            fontFamily = ReadexProFont,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = ElectricCyan.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = roundIndexDisplay,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ElectricCyan,
-                        fontFamily = ReadexProFont,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            // Strictly gated answer content
-            AnimatedContent(
-                targetState = visibility,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "spoiler_mask_transition"
-            ) { state ->
+                // Padlock / Eye emblem
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .size(46.dp)
                         .background(
-                            if (state == AnswerVisibilityState.MASKED) Color(0xFF0A101D)
-                            else if (state == AnswerVisibilityState.PEEKING) Color(0xFF2B2009)
-                            else EmeraldContainer
-                        )
-                        .border(
-                            1.dp,
-                            if (state == AnswerVisibilityState.MASKED) SurfaceCardBorder
-                            else if (state == AnswerVisibilityState.PEEKING) WarningAmber.copy(alpha = 0.4f)
-                            else EmeraldMatch.copy(alpha = 0.45f),
-                            RoundedCornerShape(16.dp)
-                        )
-                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                            if (isVisible) PalmEmeraldSoft else CamelGoldSoft.copy(alpha = 0.7f),
+                            CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (answers.isEmpty()) {
-                        Text(
-                            text = "لا توجد إجابة محددة — أضف إجاباتك في الطابور",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                    } else if (state == AnswerVisibilityState.MASKED) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                    Icon(
+                        imageVector = when (visibility) {
+                            AnswerVisibilityState.MASKED -> Icons.Filled.Lock
+                            AnswerVisibilityState.PEEKING -> Icons.Filled.Visibility
+                            AnswerVisibilityState.REVEALED -> Icons.Filled.Visibility
+                        },
+                        contentDescription = if (isVisible) "الإجابة ظاهرة" else "الإجابة مخفية عن البث",
+                        tint = when (visibility) {
+                            AnswerVisibilityState.MASKED -> CamelGoldDeep
+                            AnswerVisibilityState.PEEKING -> OchreWarning
+                            AnswerVisibilityState.REVEALED -> PalmEmerald
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = visibility,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "heritage_answer_transition"
+                ) { state ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (answers.isEmpty()) {
                             Text(
-                                text = "● ● ● ● ● ●",
+                                text = "الطابور فارغ حالياً",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = EspressoInk
+                            )
+                            Text(
+                                text = "أضف حتى 40 إجابة من تبويب الطابور",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = UmberSecondary
+                            )
+                        } else if (state == AnswerVisibilityState.MASKED) {
+                            Text(
+                                text = "●  ●  ●  ●  ●  ●",
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = ElectricCyan.copy(alpha = 0.75f),
-                                letterSpacing = 4.sp
+                                color = EspressoInk.copy(alpha = 0.75f),
+                                letterSpacing = 2.sp
                             )
                             Text(
-                                text = "الإجابة مخفية لحماية البث المباشر (${answers.size} صيغ مقبولة)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
+                                text = "الإجابة مخفية عن البث المباشر",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = EspressoInk
                             )
-                        }
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                            Text(
+                                text = "${answers.size} صيغ إجابة معتمدة للمطابقة الفورية",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SandstoneMuted
+                            )
+                        } else {
                             Text(
                                 text = answers.joinToString("  •  "),
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = if (state == AnswerVisibilityState.PEEKING) WarningAmber else EmeraldMatch
+                                style = MaterialTheme.typography.displaySmall,
+                                color = if (state == AnswerVisibilityState.PEEKING) OchreWarning else PalmEmerald,
+                                textAlign = TextAlign.Center
                             )
                             Text(
-                                text = if (state == AnswerVisibilityState.PEEKING) "معاينة مؤقتة — ارفع إصبعك للإخفاء" else "الإجابة ظاهرة الآن للجميع",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                text = if (state == AnswerVisibilityState.PEEKING) "معاينة سريعة — ارفع إصبعك للإخفاء" else "الإجابة ظاهرة الآن للمشتركين",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = UmberSecondary
                             )
                         }
                     }
                 }
             }
+        }
 
-            if (answers.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Signature Primary Action Button directly below card (matches Camel Heritage mockup)
+        if (answers.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onToggleReveal,
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .height(52.dp)
+                        .testTag("toggle_reveal_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (visibility == AnswerVisibilityState.REVEALED) SurfaceSand else PalmEmerald,
+                        contentColor = if (visibility == AnswerVisibilityState.REVEALED) EspressoInk else OnEmerald
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
                 ) {
-                    // Explicit Reveal / Hide Button
-                    Button(
-                        onClick = onToggleReveal,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("toggle_reveal_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (visibility == AnswerVisibilityState.REVEALED) SurfaceCardBorder else ElectricCyan,
-                            contentColor = if (visibility == AnswerVisibilityState.REVEALED) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(14.dp)
+                    Icon(
+                        imageVector = if (visibility == AnswerVisibilityState.REVEALED) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (visibility == AnswerVisibilityState.REVEALED) "إخفاء الإجابة" else "كشف الإجابة للمشتركين",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                // Hold-to-peek warm sand pill
+                Surface(
+                    modifier = Modifier
+                        .weight(0.65f)
+                        .height(52.dp)
+                        .testTag("peek_answer_button")
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    onPeekingChanged(true)
+                                    tryAwaitRelease()
+                                    onPeekingChanged(false)
+                                }
+                            )
+                        },
+                    shape = RoundedCornerShape(16.dp),
+                    color = CamelGoldSoft,
+                    border = BorderStroke(1.dp, CamelGold.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     ) {
                         Icon(
-                            imageVector = if (visibility == AnswerVisibilityState.REVEALED) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "معاينة مؤقتة",
+                            tint = CamelGoldDeep,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (visibility == AnswerVisibilityState.REVEALED) "إخفاء الإجابة" else "إظهار الإجابة",
-                            style = MaterialTheme.typography.labelLarge
+                            text = "معاينة",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CamelGoldDeep
                         )
                     }
+                }
+            }
+        }
+    }
+}
 
-                    // Hold-to-Peek privacy button
-                    Surface(
+/**
+ * Showstopping 3-Column Camel Heritage Winner Podium (#2 Right/Left, #1 Elevated Center Gold, #3 Opposite).
+ */
+@Composable
+fun HeritageWinnerPodium(
+    winners: List<MatchedWinner>,
+    showAvatars: Boolean,
+    answerRevealed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val first = winners.getOrNull(0)
+    val second = winners.getOrNull(1)
+    val third = winners.getOrNull(2)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = SurfaceIvory,
+        border = BorderStroke(1.dp, SandBorder),
+        shadowElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.padding(top = 18.dp, bottom = 6.dp)) {
+            // 3-column podium
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PodiumColumn(
+                    winner = second,
+                    rank = 2,
+                    showAvatars = showAvatars,
+                    modifier = Modifier.weight(1f)
+                )
+                PodiumColumn(
+                    winner = first,
+                    rank = 1,
+                    showAvatars = showAvatars,
+                    modifier = Modifier.weight(1.14f)
+                )
+                PodiumColumn(
+                    winner = third,
+                    rank = 3,
+                    showAvatars = showAvatars,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Remaining winners (4+) styled with refined hairline rows & emerald check circle
+            if (winners.size > 3) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = DividerSand)
+                winners.drop(3).take(12).forEachIndexed { idx, w ->
+                    Row(
                         modifier = Modifier
-                            .weight(0.85f)
-                            .height(48.dp)
-                            .testTag("peek_answer_button")
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onPress = {
-                                        onPeekingChanged(true)
-                                        tryAwaitRelease()
-                                        onPeekingChanged(false)
-                                    }
-                                )
-                            },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF142033),
-                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f))
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .background(PalmEmerald, CircleShape),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Lock,
-                                contentDescription = "اضغط مطولاً للمعاينة",
-                                tint = WarningAmber,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "معاينة بالضغط",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = WarningAmber
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "إجابة صحيحة",
+                                tint = OnEmerald,
+                                modifier = Modifier.size(14.dp)
                             )
                         }
+
+                        if (showAvatars) {
+                            SmallAvatar(w.avatarUrl, w.displayName, PalmEmerald, 30.dp)
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = w.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = EspressoInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (answerRevealed) {
+                                Text(
+                                    text = w.commentText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = UmberSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = formatDeltaSeconds(w.deltaFromStartMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = UmberSecondary,
+                            fontFamily = ReadexProFont,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (idx < winners.drop(3).take(12).lastIndex) {
+                        HorizontalDivider(
+                            color = DividerSand.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodiumColumn(
+    winner: MatchedWinner?,
+    rank: Int,
+    showAvatars: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val isFirst = rank == 1
+    val pedestalHeight = if (isFirst) 128.dp else if (rank == 2) 104.dp else 94.dp
+    val ringColor = when (rank) {
+        1 -> CamelGoldDeep
+        2 -> RankSilver
+        else -> RankBronze
+    }
+    val pedestalBrush = when (rank) {
+        1 -> Brush.verticalGradient(listOf(CamelGoldSoft, CamelGoldGlow, CamelGold.copy(alpha = 0.85f)))
+        2 -> Brush.verticalGradient(listOf(RankSilverSoft, Color(0xFFE3E0D8)))
+        else -> Brush.verticalGradient(listOf(RankBronzeSoft, Color(0xFFE8DDD2)))
+    }
+    val avatarSize = if (isFirst) 58.dp else 46.dp
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Overlapping rank number + circular avatar
+        Box(contentAlignment = Alignment.TopCenter) {
+            Text(
+                text = "$rank",
+                fontFamily = YearOfTheCamelFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (isFirst) 30.sp else 24.sp,
+                color = ringColor.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(end = avatarSize - 10.dp)
+            )
+            if (showAvatars) {
+                Box(modifier = Modifier.padding(top = 6.dp)) {
+                    SmallAvatar(
+                        avatarUrl = winner?.avatarUrl.orEmpty(),
+                        displayName = winner?.displayName ?: "",
+                        ringColor = ringColor,
+                        size = avatarSize
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .size(avatarSize)
+                        .background(SurfaceIvory, CircleShape)
+                        .border(2.5.dp, ringColor, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isFirst) {
+                        Icon(Icons.Filled.EmojiEvents, contentDescription = "المركز الأول", tint = CamelGoldDeep, modifier = Modifier.size(26.dp))
+                    } else {
+                        Text(
+                            text = "#$rank",
+                            fontFamily = ReadexProFont,
+                            fontWeight = FontWeight.Bold,
+                            color = ringColor
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(pedestalHeight)
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp))
+                .background(pedestalBrush)
+                .border(
+                    width = if (isFirst) 1.dp else 0.5.dp,
+                    color = ringColor.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+                )
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (winner == null) {
+                Text(
+                    text = "بانتظار...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = UmberSecondary.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = winner.displayName,
+                        style = if (isFirst) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = EspressoInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = SurfaceIvory.copy(alpha = 0.92f)
+                    ) {
+                        Text(
+                            text = formatDeltaSeconds(winner.deltaFromStartMs),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EspressoInk,
+                            fontFamily = ReadexProFont,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -349,174 +611,44 @@ fun BroadcastSafeAnswerCard(
 }
 
 @Composable
-fun WinnerRankCard(
-    winner: MatchedWinner,
-    showAvatars: Boolean,
-    answerRevealed: Boolean,
-    modifier: Modifier = Modifier
+private fun SmallAvatar(
+    avatarUrl: String,
+    displayName: String,
+    ringColor: Color,
+    size: androidx.compose.ui.unit.Dp
 ) {
-    val rankColor = when (winner.rank) {
-        1 -> RankGold
-        2 -> RankSilver
-        3 -> RankBronze
-        else -> ElectricCyan
-    }
-    val cardBg = if (winner.rank == 1) RankGoldContainer.copy(alpha = 0.45f) else SurfaceElevated
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("winner_rank_card_${winner.rank}"),
-        shape = RoundedCornerShape(16.dp),
-        color = cardBg,
-        border = BorderStroke(
-            width = if (winner.rank == 1) 1.5.dp else 1.dp,
-            color = if (winner.rank == 1) RankGold.copy(alpha = 0.6f) else SurfaceCardBorder
-        )
-    ) {
-        Row(
+    if (avatarUrl.startsWith("https://")) {
+        AsyncImage(
+            model = avatarUrl,
+            contentDescription = "صورة $displayName",
+            contentScale = ContentScale.Crop,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .size(size)
+                .clip(CircleShape)
+                .background(SurfaceIvory)
+                .border(2.5.dp, ringColor, CircleShape)
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .background(SurfaceSand, CircleShape)
+                .border(2.5.dp, ringColor, CircleShape),
+            contentAlignment = Alignment.Center
         ) {
-            // Rank medal badge
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .background(rankColor.copy(alpha = 0.16f), CircleShape)
-                    .border(1.dp, rankColor.copy(alpha = 0.7f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                if (winner.rank == 1) {
-                    Icon(
-                        imageVector = Icons.Filled.EmojiEvents,
-                        contentDescription = "المركز الأول",
-                        tint = RankGold,
-                        modifier = Modifier.size(20.dp)
-                    )
-                } else {
-                    Text(
-                        text = "#${winner.rank}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = rankColor,
-                        fontFamily = ReadexProFont,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            // Optional cached viewer avatar (can be hidden instantly for ultra-fast mode)
-            if (showAvatars) {
-                if (winner.avatarUrl.startsWith("https://")) {
-                    AsyncImage(
-                        model = winner.avatarUrl,
-                        contentDescription = "صورة ${winner.displayName}",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, rankColor.copy(alpha = 0.5f), CircleShape)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(Color(0xFF1E2D47), CircleShape)
-                            .border(1.dp, rankColor.copy(alpha = 0.35f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = winner.displayName.take(1),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = rankColor
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = winner.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "@${winner.uniqueUsername}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Mask winner's comment text while host keeps the answer hidden on live stream
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        tint = EmeraldMatch,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (answerRevealed) winner.commentText else "إجابة صحيحة — مخفية حتى الكشف",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (answerRevealed) TextSecondary else EmeraldMatch,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Arrival speed delta pill
-            Column(horizontalAlignment = Alignment.End) {
-                val secondsFormatted = formatDeltaSeconds(winner.deltaFromStartMs)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = rankColor.copy(alpha = 0.14f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Bolt,
-                            contentDescription = null,
-                            tint = rankColor,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = secondsFormatted,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = rankColor,
-                            fontFamily = ReadexProFont,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                if (winner.rank > 1) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "+${formatDeltaSeconds(winner.deltaFromFirstMs)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
-                        fontFamily = ReadexProFont
-                    )
-                }
+            if (displayName.isBlank()) {
+                Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = null,
+                    tint = SandstoneMuted,
+                    modifier = Modifier.size(size * 0.55f)
+                )
+            } else {
+                Text(
+                    text = displayName.take(1),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = EspressoInk
+                )
             }
         }
     }
@@ -532,9 +664,9 @@ fun DeveloperAttributionFooter(
             .fillMaxWidth()
             .clickable(onClick = onOpenTikTok)
             .testTag("developer_attribution_card"),
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceElevated.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, SurfaceCardBorder)
+        shape = RoundedCornerShape(18.dp),
+        color = SurfaceIvory,
+        border = BorderStroke(1.dp, SandBorder)
     ) {
         Row(
             modifier = Modifier
@@ -547,26 +679,26 @@ fun DeveloperAttributionFooter(
                 Text(
                     text = "من تطوير ربيع العراقي",
                     style = MaterialTheme.typography.titleMedium,
-                    color = ElectricCyan
+                    color = PalmEmerald
                 )
                 Text(
-                    text = "اضغط للتواصل والاستفسارات عبر تيك توك",
+                    text = "للتواصل والاستفسارات عبر تيك توك",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = UmberSecondary
                 )
             }
             OutlinedButton(
                 onClick = onOpenTikTok,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, CamelGold),
                 modifier = Modifier.height(48.dp)
             ) {
-                Text("تيك توك", style = MaterialTheme.typography.labelLarge, color = ElectricCyan)
+                Text("تيك توك", style = MaterialTheme.typography.labelLarge, color = CamelGoldDeep)
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                     contentDescription = "فتح صفحة المطور على تيك توك",
-                    tint = ElectricCyan,
+                    tint = CamelGoldDeep,
                     modifier = Modifier.size(16.dp)
                 )
             }

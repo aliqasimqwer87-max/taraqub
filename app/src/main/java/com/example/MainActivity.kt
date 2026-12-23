@@ -5,37 +5,45 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Queue
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,7 +56,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -73,12 +85,15 @@ import com.example.ui.screens.LiveBoardScreen
 import com.example.ui.screens.QueueScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.state.LiveSessionViewModel
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.SurfaceDark
-import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.AlabasterCanvas
+import com.example.ui.theme.CamelGoldDeep
+import com.example.ui.theme.CamelGoldSoft
+import com.example.ui.theme.PalmEmerald
+import com.example.ui.theme.PalmEmeraldSoft
+import com.example.ui.theme.SandBorder
+import com.example.ui.theme.SandstoneMuted
+import com.example.ui.theme.SurfaceIvory
 import com.example.ui.theme.TaraqqubTheme
-import com.example.ui.theme.TextMuted
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -89,7 +104,7 @@ private enum class TaraqqubDestination(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    LIVE("nav_live", "البث", Icons.Filled.Bolt, Icons.Outlined.Bolt),
+    LIVE("nav_live", "البث", Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents),
     QUEUE("nav_queue", "الطابور", Icons.Filled.Queue, Icons.Outlined.Queue),
     HISTORY("nav_history", "السجل", Icons.Filled.History, Icons.Outlined.History),
     SETTINGS("nav_settings", "الإعدادات", Icons.Filled.Settings, Icons.Outlined.Settings)
@@ -98,7 +113,16 @@ private enum class TaraqqubDestination(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
         setContent {
             TaraqqubTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -199,7 +223,6 @@ private fun TaraqqubAuthenticatedShell(
         }
     }
 
-    // Back from secondary tabs returns to Live Board
     BackHandler(enabled = currentDest != TaraqqubDestination.LIVE) {
         currentDest = TaraqqubDestination.LIVE
     }
@@ -209,131 +232,163 @@ private fun TaraqqubAuthenticatedShell(
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = ObsidianBackground,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useNavigationRail) {
-                    NavigationBar(
-                        containerColor = SurfaceDark,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        TaraqqubDestination.entries.forEach { dest ->
-                            val selected = currentDest == dest
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { currentDest = dest },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = dest.label,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = ElectricCyan,
-                                    selectedTextColor = ElectricCyan,
-                                    indicatorColor = SurfaceElevated,
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
-                                ),
-                                modifier = Modifier.testTag(dest.routeTag)
-                            )
-                        }
-                    }
-                }
+            containerColor = AlabasterCanvas,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = if (useNavigationRail) 12.dp else 78.dp)
+                )
             }
         ) { innerPadding ->
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .statusBarsPadding()
             ) {
-                if (useNavigationRail) {
-                    NavigationRail(
-                        containerColor = SurfaceDark,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                    ) {
-                        TaraqqubDestination.entries.forEach { dest ->
-                            val selected = currentDest == dest
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { currentDest = dest },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = ElectricCyan,
-                                    selectedTextColor = ElectricCyan,
-                                    indicatorColor = SurfaceElevated,
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
-                                ),
-                                modifier = Modifier.testTag(dest.routeTag)
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (useNavigationRail) {
+                        NavigationRail(
+                            containerColor = SurfaceIvory,
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        ) {
+                            TaraqqubDestination.entries.forEach { dest ->
+                                val selected = currentDest == dest
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { currentDest = dest },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = dest.label
+                                        )
+                                    },
+                                    label = { Text(dest.label) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = PalmEmerald,
+                                        selectedTextColor = PalmEmerald,
+                                        indicatorColor = CamelGoldSoft,
+                                        unselectedIconColor = SandstoneMuted,
+                                        unselectedTextColor = SandstoneMuted
+                                    ),
+                                    modifier = Modifier.testTag(dest.routeTag)
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        when (currentDest) {
+                            TaraqqubDestination.LIVE -> LiveBoardScreen(
+                                liveState = liveState,
+                                profile = profile,
+                                queueItems = queueItems,
+                                onConnectLive = viewModel::connectLiveStream,
+                                onStartSimulation = viewModel::startSimulationStream,
+                                onDisconnect = viewModel::disconnectStream,
+                                onStartOrResumeRound = viewModel::startOrResumeRound,
+                                onPauseRound = viewModel::pauseRound,
+                                onResetRound = viewModel::resetCurrentRound,
+                                onToggleReveal = viewModel::toggleRevealAnswer,
+                                onPeekingChanged = viewModel::setPeeking,
+                                onCompleteAndAdvance = viewModel::completeRoundAndAdvance,
+                                onToggleAvatars = { show -> viewModel.updateToggleSetting("showAvatars", show) },
+                                onNavigateToQueue = { currentDest = TaraqqubDestination.QUEUE }
+                            )
+
+                            TaraqqubDestination.QUEUE -> QueueScreen(
+                                queueItems = queueItems,
+                                activeIndex = liveState.activeQueueIndex,
+                                privacyMaskEnabled = profile.privacyMaskInQueue,
+                                onTogglePrivacyMask = { viewModel.updateToggleSetting("privacyMaskInQueue", it) },
+                                onAddAnswer = viewModel::addQueueAnswer,
+                                onUpdateAnswer = viewModel::updateQueueAnswer,
+                                onMoveItem = viewModel::moveQueueItem,
+                                onDeleteItem = viewModel::deleteQueueItem,
+                                onActivateItem = { idx ->
+                                    viewModel.selectQueueIndex(idx)
+                                    currentDest = TaraqqubDestination.LIVE
+                                }
+                            )
+
+                            TaraqqubDestination.HISTORY -> HistoryScreen(
+                                rounds = rounds,
+                                onDeleteRound = viewModel::deleteRoundHistory
+                            )
+
+                            TaraqqubDestination.SETTINGS -> SettingsScreen(
+                                profile = profile,
+                                initialApiKey = remember { viewModel.loadBridgeApiKey() },
+                                onToggleSetting = viewModel::updateToggleSetting,
+                                onSaveConnectionSettings = viewModel::saveConnectionSettings,
+                                onOpenDeveloperTikTok = { onOpenSafeHttpsUrl(profile.developerTiktokUrl) },
+                                onSignOut = {
+                                    viewModel.teardownBeforeSignOut()
+                                    signOutUser(credentialManager, scope)
+                                }
                             )
                         }
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentDest) {
-                        TaraqqubDestination.LIVE -> LiveBoardScreen(
-                            liveState = liveState,
-                            profile = profile,
-                            queueItems = queueItems,
-                            onConnectLive = viewModel::connectLiveStream,
-                            onStartSimulation = viewModel::startSimulationStream,
-                            onDisconnect = viewModel::disconnectStream,
-                            onStartOrResumeRound = viewModel::startOrResumeRound,
-                            onPauseRound = viewModel::pauseRound,
-                            onResetRound = viewModel::resetCurrentRound,
-                            onToggleReveal = viewModel::toggleRevealAnswer,
-                            onPeekingChanged = viewModel::setPeeking,
-                            onCompleteAndAdvance = viewModel::completeRoundAndAdvance,
-                            onToggleAvatars = { show -> viewModel.updateToggleSetting("showAvatars", show) },
-                            onNavigateToQueue = { currentDest = TaraqqubDestination.QUEUE }
-                        )
+                // Airy Floating Pill Bottom Navigation Bar (Camel Heritage aesthetic)
+                if (!useNavigationRail) {
+                    FloatingPillBottomBar(
+                        currentDest = currentDest,
+                        onSelect = { currentDest = it },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 14.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
-                        TaraqqubDestination.QUEUE -> QueueScreen(
-                            queueItems = queueItems,
-                            activeIndex = liveState.activeQueueIndex,
-                            privacyMaskEnabled = profile.privacyMaskInQueue,
-                            onTogglePrivacyMask = { viewModel.updateToggleSetting("privacyMaskInQueue", it) },
-                            onAddAnswer = viewModel::addQueueAnswer,
-                            onUpdateAnswer = viewModel::updateQueueAnswer,
-                            onMoveItem = viewModel::moveQueueItem,
-                            onDeleteItem = viewModel::deleteQueueItem,
-                            onActivateItem = { idx ->
-                                viewModel.selectQueueIndex(idx)
-                                currentDest = TaraqqubDestination.LIVE
-                            }
-                        )
-
-                        TaraqqubDestination.HISTORY -> HistoryScreen(
-                            rounds = rounds,
-                            onDeleteRound = viewModel::deleteRoundHistory
-                        )
-
-                        TaraqqubDestination.SETTINGS -> SettingsScreen(
-                            profile = profile,
-                            initialApiKey = remember { viewModel.loadBridgeApiKey() },
-                            onToggleSetting = viewModel::updateToggleSetting,
-                            onSaveConnectionSettings = viewModel::saveConnectionSettings,
-                            onOpenDeveloperTikTok = { onOpenSafeHttpsUrl(profile.developerTiktokUrl) },
-                            onSignOut = {
-                                viewModel.teardownBeforeSignOut()
-                                signOutUser(credentialManager, scope)
-                            }
-                        )
-                    }
+@Composable
+private fun FloatingPillBottomBar(
+    currentDest: TaraqqubDestination,
+    onSelect: (TaraqqubDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .shadow(elevation = 12.dp, shape = CircleShape, ambientColor = PalmEmerald.copy(alpha = 0.14f), spotColor = PalmEmerald.copy(alpha = 0.14f)),
+        shape = CircleShape,
+        color = SurfaceIvory.copy(alpha = 0.97f),
+        border = BorderStroke(1.dp, SandBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TaraqqubDestination.entries.forEach { dest ->
+                val selected = currentDest == dest
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) CamelGoldSoft else Color.Transparent)
+                        .clickable { onSelect(dest) }
+                        .testTag(dest.routeTag),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                        contentDescription = dest.label,
+                        tint = if (selected) CamelGoldDeep else PalmEmerald.copy(alpha = 0.65f),
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
         }

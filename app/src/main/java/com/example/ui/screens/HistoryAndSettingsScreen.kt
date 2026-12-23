@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -57,17 +58,23 @@ import com.example.data.model.RoundMode
 import com.example.data.model.UserProfile
 import com.example.ui.components.DeveloperAttributionFooter
 import com.example.ui.components.formatDeltaSeconds
-import com.example.ui.theme.DividerSubtle
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.EmeraldMatch
-import com.example.ui.theme.LiveCoral
-import com.example.ui.theme.RankGold
+import com.example.ui.theme.AlabasterCanvas
+import com.example.ui.theme.CamelGold
+import com.example.ui.theme.CamelGoldDeep
+import com.example.ui.theme.DividerSand
+import com.example.ui.theme.EspressoInk
+import com.example.ui.theme.LiveCrimson
+import com.example.ui.theme.LiveCrimsonSoft
+import com.example.ui.theme.OchreSoft
+import com.example.ui.theme.OchreWarning
+import com.example.ui.theme.OnEmerald
+import com.example.ui.theme.PalmEmerald
+import com.example.ui.theme.PalmEmeraldSoft
 import com.example.ui.theme.ReadexProFont
-import com.example.ui.theme.SurfaceCardBorder
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.SandBorder
+import com.example.ui.theme.SandstoneMuted
+import com.example.ui.theme.SurfaceIvory
+import com.example.ui.theme.UmberSecondary
 
 @Composable
 fun HistoryScreen(
@@ -76,21 +83,19 @@ fun HistoryScreen(
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .background(AlabasterCanvas),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("سجل الجولات", style = MaterialTheme.typography.displaySmall, color = EspressoInk)
                 Text(
-                    text = "سجل الجولات",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "آخر ${rounds.size} جولة محفوظة وموثقة بالوقت والترتيب",
+                    text = "آخر ${rounds.size} جولة محفوظة بالترتيب والوقت الدقيق",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = UmberSecondary
                 )
             }
         }
@@ -99,21 +104,21 @@ fun HistoryScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = SurfaceElevated.copy(alpha = 0.6f),
-                    border = BorderStroke(1.dp, SurfaceCardBorder)
+                    shape = RoundedCornerShape(22.dp),
+                    color = SurfaceIvory,
+                    border = BorderStroke(1.dp, SandBorder)
                 ) {
                     Column(
                         modifier = Modifier.padding(28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Filled.History, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(34.dp))
-                        Text("لا توجد جولات محفوظة بعد", style = MaterialTheme.typography.titleLarge)
+                        Icon(Icons.Filled.History, contentDescription = null, tint = CamelGold, modifier = Modifier.size(36.dp))
+                        Text("لا توجد جولات محفوظة بعد", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
                         Text(
                             "عند الضغط على «حفظ والتالي» في شاشة البث تُحفظ نتائج الفائزين هنا تلقائياً دون التأثير على سرعة الاستجابة.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = UmberSecondary
                         )
                     }
                 }
@@ -124,12 +129,12 @@ fun HistoryScreen(
                 val winners = round.parsedWinners()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = SurfaceElevated,
-                    border = BorderStroke(1.dp, SurfaceCardBorder)
+                    shape = RoundedCornerShape(20.dp),
+                    color = SurfaceIvory,
+                    border = BorderStroke(1.dp, SandBorder)
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
@@ -138,39 +143,31 @@ fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = round.promptLabel.ifBlank { "جولة محفوظة" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "الإجابة: ${round.revealedAnswer}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = EmeraldMatch
-                                )
+                                Text(round.promptLabel.ifBlank { "جولة محفوظة" }, style = MaterialTheme.typography.titleMedium, color = EspressoInk)
+                                Text("الإجابة: ${round.revealedAnswer}", style = MaterialTheme.typography.bodySmall, color = PalmEmerald)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isSim) WarningAmber.copy(alpha = 0.14f) else LiveCoral.copy(alpha = 0.14f)
+                                    color = if (isSim) OchreSoft else LiveCrimsonSoft
                                 ) {
                                     Text(
                                         text = if (isSim) "تجربة" else "مباشر",
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSim) WarningAmber else LiveCoral
+                                        color = if (isSim) OchreWarning else LiveCrimson
                                     )
                                 }
                                 IconButton(onClick = { onDeleteRound(round.id) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الجولة", tint = TextMuted)
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الجولة", tint = SandstoneMuted)
                                 }
                             }
                         }
 
-                        HorizontalDivider(color = DividerSubtle)
+                        HorizontalDivider(color = DividerSand)
 
                         if (winners.isEmpty()) {
-                            Text("لم يُسجّل فائزون في هذه الجولة.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                            Text("لم يُسجّل فائزون في هذه الجولة.", style = MaterialTheme.typography.bodySmall, color = SandstoneMuted)
                         } else {
                             winners.take(3).forEach { w ->
                                 Row(
@@ -178,26 +175,19 @@ fun HistoryScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(
                                             imageVector = Icons.Filled.EmojiEvents,
                                             contentDescription = null,
-                                            tint = if (w.rank == 1L) RankGold else ElectricCyan,
+                                            tint = if (w.rank == 1L) CamelGold else PalmEmerald,
                                             modifier = Modifier.size(16.dp)
                                         )
-                                        Text(
-                                            text = "#${w.rank} @${w.username}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        Text("#${w.rank} @${w.username}", style = MaterialTheme.typography.bodySmall, color = EspressoInk)
                                     }
                                     Text(
                                         text = formatDeltaSeconds(w.deltaMs),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = ElectricCyan,
+                                        color = CamelGoldDeep,
                                         fontFamily = ReadexProFont,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -208,7 +198,6 @@ fun HistoryScreen(
                 }
             }
         }
-        item { Spacer(Modifier.height(20.dp)) }
     }
 }
 
@@ -229,55 +218,52 @@ fun SettingsScreen(
     var showApiKey by remember { mutableStateOf(false) }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .background(AlabasterCanvas),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "الإعدادات والأمان",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Text("الإعدادات والأمان", style = MaterialTheme.typography.displaySmall, color = EspressoInk)
                 Text(
                     text = profile.email.ifBlank { "حساب Google موثّق" },
                     style = MaterialTheme.typography.bodySmall,
-                    color = ElectricCyan
+                    color = PalmEmerald
                 )
             }
         }
 
-        // Performance & Matching Toggles
         item {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = SurfaceElevated,
-                border = BorderStroke(1.dp, SurfaceCardBorder)
+                shape = RoundedCornerShape(22.dp),
+                color = SurfaceIvory,
+                border = BorderStroke(1.dp, SandBorder)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("الأداء والمطابقة الذكية", style = MaterialTheme.typography.titleLarge)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("الأداء والمطابقة الذكية", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
                     ToggleRow(
                         title = "إظهار صور المتابعين",
                         subtitle = "تُحمّل مصغّرة مع ذاكرة مؤقتة — أوقفها في البثوث الضخمة للسرعة القصوى",
                         checked = profile.showAvatars,
                         onCheckedChange = { onToggleSetting("showAvatars", it) }
                     )
-                    HorizontalDivider(color = DividerSubtle)
+                    HorizontalDivider(color = DividerSand)
                     ToggleRow(
                         title = "التطبيع الذكي للنص العربي",
                         subtitle = "توحيد الهمزات (أ/إ/آ) والتاء المربوطة (ة/ه) وإزالة التشكيل",
                         checked = profile.smartArabicMatch,
                         onCheckedChange = { onToggleSetting("smartArabicMatch", it) }
                     )
-                    HorizontalDivider(color = DividerSubtle)
+                    HorizontalDivider(color = DividerSand)
                     ToggleRow(
                         title = "درع إخفاء إجابات الطابور",
                         subtitle = "يبقي كل الإجابات مخفية داخل شاشة الطابور لحماية البث المباشر",
                         checked = profile.privacyMaskInQueue,
                         onCheckedChange = { onToggleSetting("privacyMaskInQueue", it) }
                     )
-                    HorizontalDivider(color = DividerSubtle)
+                    HorizontalDivider(color = DividerSand)
                     ToggleRow(
                         title = "الانتقال التلقائي في الطابور",
                         subtitle = "تهيئة الجولة التالية فوراً بعد حفظ الجولة الحالية",
@@ -288,22 +274,21 @@ fun SettingsScreen(
             }
         }
 
-        // Encrypted TikTok Live Bridge Settings
         item {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = SurfaceElevated,
-                border = BorderStroke(1.dp, SurfaceCardBorder)
+                shape = RoundedCornerShape(22.dp),
+                color = SurfaceIvory,
+                border = BorderStroke(1.dp, SandBorder)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Security, contentDescription = null, tint = ElectricCyan)
-                        Text("ربط خادم تيك توك لايف المشفّر", style = MaterialTheme.typography.titleLarge)
+                        Icon(Icons.Filled.Security, contentDescription = null, tint = PalmEmerald)
+                        Text("ربط خادم تيك توك لايف المشفّر", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
                     }
                     Text(
-                        text = "يدعم الاتصال عبر WebSocket مشفّر (wss://) مع خوادم TikTokLiveJava أو EulerStream. يُحفظ المفتاح السري محلياً بتشفير Android Keystore.",
+                        text = "يدعم الاتصال عبر WebSocket مشفّر (wss://) مع خوادم TikTokLiveJava أو EulerStream. يُحفظ المفتاح محلياً بتشفير Android Keystore.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = UmberSecondary
                     )
 
                     OutlinedTextField(
@@ -313,10 +298,7 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = SurfaceCardBorder
-                        )
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PalmEmerald, unfocusedBorderColor = SandBorder)
                     )
 
                     OutlinedTextField(
@@ -327,33 +309,24 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = SurfaceCardBorder
-                        )
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PalmEmerald, unfocusedBorderColor = SandBorder)
                     )
 
                     OutlinedTextField(
                         value = apiKeyDraft,
                         onValueChange = { apiKeyDraft = it.take(240) },
-                        label = { Text("مفتاح API للخادم (اختياري ومشفّر محلياً)") },
-                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = ElectricCyan) },
+                        label = { Text("مفتاح API للخادم (مشفّر محلياً)") },
+                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null, tint = CamelGoldDeep) },
                         trailingIcon = {
                             IconButton(onClick = { showApiKey = !showApiKey }) {
-                                Icon(
-                                    if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = "إظهار أو إخفاء المفتاح"
-                                )
+                                Icon(if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, contentDescription = "إظهار أو إخفاء المفتاح")
                             }
                         },
                         visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = SurfaceCardBorder
-                        )
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PalmEmerald, unfocusedBorderColor = SandBorder)
                     )
 
                     OutlinedTextField(
@@ -363,22 +336,17 @@ fun SettingsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = SurfaceCardBorder
-                        )
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PalmEmerald, unfocusedBorderColor = SandBorder)
                     )
 
                     Button(
-                        onClick = {
-                            onSaveConnectionSettings(tiktokDraft, wssUrlDraft, devUrlDraft, apiKeyDraft)
-                        },
+                        onClick = { onSaveConnectionSettings(tiktokDraft, wssUrlDraft, devUrlDraft, apiKeyDraft) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("save_settings_button"),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan)
+                        colors = ButtonDefaults.buttonColors(containerColor = PalmEmerald, contentColor = OnEmerald)
                     ) {
                         Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -388,23 +356,22 @@ fun SettingsScreen(
             }
         }
 
-        // Security Summary Card
         item {
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = SurfaceElevated,
-                border = BorderStroke(1.dp, EmeraldMatch.copy(alpha = 0.35f))
+                shape = RoundedCornerShape(18.dp),
+                color = PalmEmeraldSoft,
+                border = BorderStroke(1.dp, PalmEmerald.copy(alpha = 0.2f))
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, tint = EmeraldMatch)
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = PalmEmerald)
                     Text(
                         text = "الاتصالات محمية بـ HTTPS/WSS فقط، والبيانات معزولة لكل حساب في Firestore، والمفاتيح مشفّرة عبر Android Keystore.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        color = PalmEmerald
                     )
                 }
             }
@@ -422,15 +389,13 @@ fun SettingsScreen(
                     .height(50.dp)
                     .testTag("sign_out_button"),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.6f))
+                border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.45f))
             ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = LiveCoral)
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = LiveCrimson)
                 Spacer(Modifier.width(8.dp))
-                Text("تسجيل الخروج", style = MaterialTheme.typography.labelLarge, color = LiveCoral)
+                Text("تسجيل الخروج", style = MaterialTheme.typography.labelLarge, color = LiveCrimson)
             }
         }
-
-        item { Spacer(Modifier.height(20.dp)) }
     }
 }
 
@@ -447,16 +412,13 @@ private fun ToggleRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = EspressoInk)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = UmberSecondary)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = ElectricCyan
-            )
+            colors = SwitchDefaults.colors(checkedThumbColor = OnEmerald, checkedTrackColor = PalmEmerald)
         )
     }
 }
