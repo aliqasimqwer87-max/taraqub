@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "ترقب",
+  "description": "تطبيق ربط تيك توك لايف فائق السرعة مع حماية الإجابات على البث وطابور 40 إجابة",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

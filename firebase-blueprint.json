@@ -1,0 +1,70 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated host profile and broadcast configuration for Taraqqub",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
+        "displayName": { "type": "string", "description": "Host display name" },
+        "email": { "type": "string", "description": "Normalized Gmail address" },
+        "tiktokUsername": { "type": "string", "description": "Target TikTok Live username without @" },
+        "developerTiktokUrl": { "type": "string", "description": "Optional HTTPS TikTok contact URL" },
+        "wssBridgeUrl": { "type": "string", "description": "Optional secure WSS WebSocket bridge URL" },
+        "showAvatars": { "type": "boolean", "description": "Show cached viewer profile images in winner list" },
+        "autoAdvanceQueue": { "type": "boolean", "description": "Automatically advance to next queued answer after reveal" },
+        "smartArabicMatch": { "type": "boolean", "description": "Enable Arabic text normalization for matching" },
+        "privacyMaskInQueue": { "type": "boolean", "description": "Mask queued answer text by default for live broadcast safety" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "displayName", "showAvatars", "autoAdvanceQueue", "smartArabicMatch", "privacyMaskInQueue", "createdAt", "updatedAt"]
+    },
+    "QueueItem": {
+      "title": "QueueItem",
+      "description": "Single answer entry in the host's 40-item broadcast queue",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
+        "orderIndex": { "type": "integer", "description": "Queue position from 0 to 39" },
+        "promptLabel": { "type": "string", "description": "Safe question or round title shown on broadcast" },
+        "answers": { "type": "array", "description": "1 to 10 accepted raw answers for this round" },
+        "normalizedAnswers": { "type": "array", "description": "Pre-normalized Arabic answer keys for instant matching" },
+        "status": { "type": "string", "enum": ["WAITING", "ACTIVE", "REVEALED", "COMPLETED"], "description": "Lifecycle state of the queued answer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "orderIndex", "promptLabel", "answers", "normalizedAnswers", "status", "createdAt", "updatedAt"]
+    },
+    "RoundHistory": {
+      "title": "RoundHistory",
+      "description": "Completed live or simulated round summary and top winners",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
+        "promptLabel": { "type": "string", "description": "Safe round label" },
+        "revealedAnswer": { "type": "string", "description": "Revealed answer string for the completed round" },
+        "tiktokUsername": { "type": "string", "description": "Stream username" },
+        "totalParticipants": { "type": "integer", "description": "Total matched answers recorded" },
+        "topWinners": { "type": "array", "description": "Up to 10 winner summary records" },
+        "mode": { "type": "string", "enum": ["LIVE", "SIMULATION"], "description": "Whether round ran on live stream or local simulator" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "promptLabel", "revealedAnswer", "tiktokUsername", "totalParticipants", "topWinners", "mode", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private host profile and preferences document isolated by owner UID"
+    },
+    "/users/{userId}/answer_queue/{itemId}": {
+      "schema": { "$ref": "QueueItem" },
+      "description": "Host's ordered queue of up to 40 broadcast-protected answers"
+    },
+    "/users/{userId}/rounds/{roundId}": {
+      "schema": { "$ref": "RoundHistory" },
+      "description": "Immutable completed round records owned by the host"
+    }
+  }
+}

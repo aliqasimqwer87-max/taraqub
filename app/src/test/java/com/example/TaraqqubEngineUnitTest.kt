@@ -1,0 +1,75 @@
+package com.example
+
+import com.example.data.model.LiveComment
+import com.example.domain.ArabicNormalizer
+import com.example.domain.LiveMatchEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TaraqqubEngineUnitTest {
+
+    @Test
+    fun arabicNormalizer_unifiesVariantsAndDiacritics() {
+        val raw = "  أَحْمَدُ  وَالرِّيَاضُ  ـ  مَدِينَةً  "
+        val normalized = ArabicNormalizer.normalize(raw, smartArabic = true)
+        assertEquals("احمد والرياض مدينه", normalized)
+    }
+
+    @Test
+    fun gmailPolicy_acceptsNormalizedGmailAndRejectsOtherDomains() {
+        val ok = ArabicNormalizer.validateAndNormalizeGmail("R.a.bie+live@Gmail.com")
+        assertTrue(ok.isSuccess)
+        assertEquals("rabie@gmail.com", ok.getOrNull())
+
+        val bad = ArabicNormalizer.validateAndNormalizeGmail("fake@tempmail.org")
+        assertTrue(bad.isFailure)
+    }
+
+    @Test
+    fun liveMatchEngine_ranksFastestUniqueUsersAndNormalizesArabic() {
+        val engine = LiveMatchEngine()
+        engine.startRound(listOf("مدينة الرياض", "الرياض"), smartArabicMatch = true, startNano = 1_000_000L)
+
+        // Distractor ignored
+        assertNull(
+            engine.processComment(
+                LiveComment("u0", "viewer0", "زائر", "", "مرحبا بالجميع", 1_500_000L, 100L, 1)
+            )
+        )
+
+        // First winner (variation without hamza/taa marbuta)
+        val first = engine.processComment(
+            LiveComment("u1", "ali_iq", "علي", "", "مدينه الرياض!", 2_500_000L, 101L, 2)
+        )
+        assertNotNull(first)
+        assertEquals(1, first?.rank)
+        assertEquals(1L, first?.deltaFromStartMs)
+        assertEquals(0L, first?.deltaFromFirstMs)
+
+        // Duplicate answer from same user ignored
+        assertNull(
+            engine.processComment(
+                LiveComment("u1", "ali_iq", "علي", "", "الرياض", 3_000_000L, 102L, 3)
+            )
+        )
+
+        // Second winner
+        val second = engine.processComment(
+            LiveComment("u2", "noura", "نورة", "", "الرياض", 5_500_000L, 105L, 4)
+        )
+        assertNotNull(second)
+        assertEquals(2, second?.rank)
+        assertEquals(3L, second?.deltaFromFirstMs)
+    }
+
+    @Test
+    fun urlValidators_enforceEncryptedSchemesOnly() {
+        assertTrue(ArabicNormalizer.isValidHttpsUrl("https://www.tiktok.com/@rabie"))
+        assertTrue(!ArabicNormalizer.isValidHttpsUrl("http://www.tiktok.com/@rabie"))
+        assertTrue(ArabicNormalizer.isValidWssUrl("wss://relay.example.com/live"))
+        assertTrue(!ArabicNormalizer.isValidWssUrl("ws://relay.example.com/live"))
+    }
+}
