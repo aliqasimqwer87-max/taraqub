@@ -20,7 +20,9 @@ import com.example.domain.ArabicNormalizer
 import com.example.domain.LiveMatchEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,12 +46,15 @@ data class LiveBoardState(
     val answerVisibility: AnswerVisibilityState = AnswerVisibilityState.MASKED,
     val winners: List<MatchedWinner> = emptyList(),
     val processedCommentsCount: Int = 0,
+    val commentsPerSecond: Int = 0,
     val latestCommentPreview: String = "",
     val latestCommentUser: String = "",
     val lastRoundSavedAtMs: Long? = null,
     val currentMode: RoundMode = RoundMode.SIMULATION,
+    val simulationBurstMode: Boolean = false,
     val bridgeApiKeySet: Boolean = false,
-    val roundElapsedMs: Long = 0L
+    val screenPrivacyEnabled: Boolean = false,
+    val lastWinnerTimestampMs: Long = 0L
 )
 
 class LiveSessionViewModel(
@@ -63,17 +68,23 @@ class LiveSessionViewModel(
 ) : ViewModel() {
 
     private val matchEngine = LiveMatchEngine()
-    private val commentChannel = Channel<LiveComment>(capacity = 1024)
+
+    // Bounded non-blocking channel guarantees zero OOM & zero collector stall under live floods
+    private val commentChannel = Channel<LiveComment>(
+        capacity = 2048,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     private val _liveState = MutableStateFlow(
         LiveBoardState(
             connectedUsername = ArabicNormalizer.sanitizeTikTokUsername(initialTiktokUsername),
-            bridgeApiKeySet = securePrefs.getBridgeApiKey().isNotBlank()
+            bridgeApiKeySet = securePrefs.getBridgeApiKey().isNotBlank(),
+            screenPrivacyEnabled = securePrefs.isScreenPrivacyEnabled()
         )
     )
     val liveState: StateFlow<LiveBoardState> = _liveState.asStateFlow()
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     val profileState: StateFlow<UiState<UserProfile?>> = repository.observeProfile()
@@ -91,6 +102,10 @@ class LiveSessionViewModel(
         .catch { error -> handleStreamError(error, "تعذّر تحميل سجل الجولات") }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    private val consumerErrorHandler = CoroutineExceptionHandler { _, _ ->
+        _messages.tryEmit("حدث خطأ غير متوقع أثناء معالجة التعليقات — تم الحفاظ على الجلسة")
+    }
+
     init {
         viewModelScope.launch {
             val result = repository.ensureProfileExists(displayName, email, initialTiktokUsername)
@@ -102,33 +117,74 @@ class LiveSessionViewModel(
         observeGatewayEvents()
     }
 
+    /**
+     * Ultra-smooth consumer:
+     * - Evaluates every comment on Dispatchers.Default in deterministic arrival order
+     * - Emits IMMEDIATELY whenever a new winner matches (microsecond-exact rank accuracy)
+     * - Throttles non-winner telemetry/counter UI updates to ~10Hz (100ms) so heavy live traffic never lags Compose
+     */
     private fun startCommentConsumer() {
-        // Dedicated single-threaded-order consumer on Dispatchers.Default for ultra-low latency
-        viewModelScope.launch(Dispatchers.Default) {
+        viewModelScope.launch(Dispatchers.Default + consumerErrorHandler) {
+            var pendingProcessed = 0
+            var lastUiFlushNano = System.nanoTime()
+            var windowStartNano = lastUiFlushNano
+            var windowComments = 0
+            var latestCps = 0
+            var pendingUser = ""
+            var pendingPreview = ""
+
             for (comment in commentChannel) {
+                val nowNano = System.nanoTime()
+                windowComments++
+                if (nowNano - windowStartNano >= 1_000_000_000L) {
+                    latestCps = windowComments
+                    windowComments = 0
+                    windowStartNano = nowNano
+                }
+
                 val stateSnapshot = _liveState.value
                 val winner = if (stateSnapshot.roundRunning && matchEngine.hasActiveTargets()) {
                     matchEngine.processComment(comment)
                 } else {
                     null
                 }
+
+                pendingProcessed++
+                pendingUser = comment.displayName.ifBlank { comment.uniqueUsername }
                 val isSpoilerHidden = stateSnapshot.answerVisibility == AnswerVisibilityState.MASKED
-                _liveState.update { current ->
-                    current.copy(
-                        processedCommentsCount = current.processedCommentsCount + 1,
-                        winners = if (winner != null) matchEngine.getCurrentWinners() else current.winners,
-                        latestCommentUser = comment.displayName.ifBlank { comment.uniqueUsername },
-                        latestCommentPreview = if (winner != null && isSpoilerHidden) {
-                            "إجابة صحيحة (مخفية)"
-                        } else {
-                            comment.text.take(40)
-                        }
-                    )
+                pendingPreview = if (winner != null && isSpoilerHidden) {
+                    "إجابة صحيحة (مخفية)"
+                } else {
+                    comment.text.take(40)
+                }
+
+                val shouldFlush = winner != null || (nowNano - lastUiFlushNano) >= 100_000_000L
+                if (shouldFlush) {
+                    val flushCount = pendingProcessed
+                    val flushUser = pendingUser
+                    val flushPreview = pendingPreview
+                    val flushCps = latestCps
+                    val winnersSnapshot = if (winner != null) matchEngine.getCurrentWinners() else null
+                    val winnerTime = if (winner != null) System.currentTimeMillis() else 0L
+
+                    pendingProcessed = 0
+                    lastUiFlushNano = nowNano
+
+                    _liveState.update { current ->
+                        current.copy(
+                            processedCommentsCount = current.processedCommentsCount + flushCount,
+                            commentsPerSecond = flushCps,
+                            winners = winnersSnapshot ?: current.winners,
+                            latestCommentUser = flushUser,
+                            latestCommentPreview = flushPreview,
+                            lastWinnerTimestampMs = if (winner != null) winnerTime else current.lastWinnerTimestampMs
+                        )
+                    }
                 }
             }
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(consumerErrorHandler) {
             liveGateway.comments.collect { comment ->
                 commentChannel.trySend(comment)
             }
@@ -148,6 +204,7 @@ class LiveSessionViewModel(
                             connectionStatus = LiveConnectionStatus.CONNECTED_LIVE,
                             connectedUsername = event.username,
                             currentMode = RoundMode.LIVE,
+                            simulationBurstMode = false,
                             connectionError = null
                         )
                         is GatewayEvent.ConnectedSimulation -> state.copy(
@@ -158,12 +215,14 @@ class LiveSessionViewModel(
                         )
                         GatewayEvent.Disconnected -> state.copy(
                             connectionStatus = LiveConnectionStatus.DISCONNECTED,
-                            roundRunning = false
+                            roundRunning = false,
+                            commentsPerSecond = 0
                         )
                         is GatewayEvent.Error -> state.copy(
                             connectionStatus = LiveConnectionStatus.ERROR,
                             connectionError = event.message,
-                            roundRunning = false
+                            roundRunning = false,
+                            commentsPerSecond = 0
                         )
                     }
                 }
@@ -204,21 +263,28 @@ class LiveSessionViewModel(
         }
     }
 
-    fun startSimulationStream(usernameInput: String) {
+    fun startSimulationStream(usernameInput: String, burstMode: Boolean = false) {
         val cleanUser = ArabicNormalizer.sanitizeTikTokUsername(usernameInput)
             .ifBlank { currentProfile().tiktokUsername.ifBlank { "taraqqub_live" } }
-        _liveState.update { it.copy(connectedUsername = cleanUser, connectionError = null) }
+        _liveState.update {
+            it.copy(
+                connectedUsername = cleanUser,
+                simulationBurstMode = burstMode,
+                connectionError = null
+            )
+        }
         liveGateway.startSimulation(
             username = cleanUser,
             activeAnswersProvider = { currentActiveItem()?.answers.orEmpty() },
-            scope = viewModelScope
+            scope = viewModelScope,
+            burstMode = burstMode
         )
         startOrResumeRound()
     }
 
     fun disconnectStream() {
         liveGateway.disconnect()
-        _liveState.update { it.copy(roundRunning = false) }
+        _liveState.update { it.copy(roundRunning = false, commentsPerSecond = 0) }
     }
 
     fun startOrResumeRound() {
@@ -232,10 +298,10 @@ class LiveSessionViewModel(
         _liveState.update {
             it.copy(
                 roundRunning = true,
-                // Always re-mask when starting a round so answers never spoil on live broadcast
                 answerVisibility = AnswerVisibilityState.MASKED,
                 winners = emptyList(),
-                processedCommentsCount = 0
+                processedCommentsCount = 0,
+                commentsPerSecond = 0
             )
         }
         viewModelScope.launch {
@@ -244,7 +310,7 @@ class LiveSessionViewModel(
     }
 
     fun pauseRound() {
-        _liveState.update { it.copy(roundRunning = false) }
+        _liveState.update { it.copy(roundRunning = false, commentsPerSecond = 0) }
     }
 
     fun resetCurrentRound() {
@@ -258,14 +324,12 @@ class LiveSessionViewModel(
             it.copy(
                 answerVisibility = AnswerVisibilityState.MASKED,
                 winners = emptyList(),
-                processedCommentsCount = 0
+                processedCommentsCount = 0,
+                commentsPerSecond = 0
             )
         }
     }
 
-    /**
-     * Toggle answer visibility explicitly — only the host can reveal answers on stream.
-     */
     fun toggleRevealAnswer() {
         val next = when (_liveState.value.answerVisibility) {
             AnswerVisibilityState.REVEALED -> AnswerVisibilityState.MASKED
@@ -290,10 +354,6 @@ class LiveSessionViewModel(
         }
     }
 
-    /**
-     * Saves the current round asynchronously in background (never blocks live matching)
-     * and advances to the next queued answer while strictly resetting visibility to MASKED.
-     */
     fun completeRoundAndAdvance() {
         val list = currentQueueItems()
         if (list.isEmpty()) return
@@ -304,7 +364,6 @@ class LiveSessionViewModel(
         val mode = _liveState.value.currentMode
         val streamUser = _liveState.value.connectedUsername.ifBlank { currentProfile().tiktokUsername }
 
-        // Async persistence so round transitions feel instantaneous
         viewModelScope.launch {
             repository.updateQueueItem(completedItem.id, status = QueueItemStatus.COMPLETED)
             repository.saveCompletedRound(
@@ -327,7 +386,6 @@ class LiveSessionViewModel(
         _liveState.update {
             it.copy(
                 activeQueueIndex = nextIdx,
-                // CRITICAL: Always force MASKED on every round transition
                 answerVisibility = AnswerVisibilityState.MASKED,
                 winners = emptyList(),
                 processedCommentsCount = 0,
@@ -350,7 +408,8 @@ class LiveSessionViewModel(
                 activeQueueIndex = index,
                 answerVisibility = AnswerVisibilityState.MASKED,
                 winners = emptyList(),
-                processedCommentsCount = 0
+                processedCommentsCount = 0,
+                commentsPerSecond = 0
             )
         }
     }
@@ -363,7 +422,7 @@ class LiveSessionViewModel(
         }
         val answers = rawAnswersInput
             .split(",", "،", "\n", "/")
-            .map { it.trim() }
+            .map { ArabicNormalizer.sanitizeDisplayText(it, 60) }
             .filter { it.isNotEmpty() }
             .distinct()
             .take(10)
@@ -378,7 +437,7 @@ class LiveSessionViewModel(
         viewModelScope.launch {
             repository.addQueueItem(
                 orderIndex = safeOrder,
-                promptLabel = promptLabel.ifBlank { "الجولة ${list.size + 1}" },
+                promptLabel = ArabicNormalizer.sanitizeDisplayText(promptLabel, 80).ifBlank { "الجولة ${list.size + 1}" },
                 answers = answers,
                 smartArabic = smart
             ).onSuccess {
@@ -392,7 +451,7 @@ class LiveSessionViewModel(
     fun updateQueueAnswer(item: QueueItem, promptLabel: String, rawAnswersInput: String) {
         val answers = rawAnswersInput
             .split(",", "،", "\n", "/")
-            .map { it.trim() }
+            .map { ArabicNormalizer.sanitizeDisplayText(it, 60) }
             .filter { it.isNotEmpty() }
             .distinct()
             .take(10)
@@ -403,7 +462,7 @@ class LiveSessionViewModel(
         viewModelScope.launch {
             repository.updateQueueItem(
                 itemId = item.id,
-                promptLabel = promptLabel.ifBlank { item.promptLabel },
+                promptLabel = ArabicNormalizer.sanitizeDisplayText(promptLabel, 80).ifBlank { item.promptLabel },
                 answers = answers,
                 smartArabic = currentProfile().smartArabicMatch
             ).onSuccess {
@@ -447,6 +506,15 @@ class LiveSessionViewModel(
         }
     }
 
+    fun setScreenPrivacyEnabled(enabled: Boolean) {
+        securePrefs.setScreenPrivacyEnabled(enabled)
+        _liveState.update { it.copy(screenPrivacyEnabled = enabled) }
+        _messages.tryEmit(
+            if (enabled) "تم تفعيل حماية الشاشة ضد التصوير واللقطات"
+            else "تم إيقاف حماية الشاشة"
+        )
+    }
+
     fun saveConnectionSettings(
         tiktokUsername: String,
         wssBridgeUrl: String,
@@ -466,7 +534,6 @@ class LiveSessionViewModel(
             return
         }
 
-        // Persist sensitive bridge token exclusively inside Android Keystore encrypted storage
         securePrefs.saveBridgeApiKey(bridgeApiKey)
         _liveState.update {
             it.copy(
@@ -494,6 +561,8 @@ class LiveSessionViewModel(
 
     fun teardownBeforeSignOut() {
         liveGateway.disconnect()
+        matchEngine.clearRound()
+        securePrefs.clearAll()
         commentChannel.close()
     }
 

@@ -1,14 +1,28 @@
 package com.example
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,7 +104,6 @@ import com.example.ui.theme.AlabasterCanvas
 import com.example.ui.theme.CamelGoldDeep
 import com.example.ui.theme.CamelGoldSoft
 import com.example.ui.theme.PalmEmerald
-import com.example.ui.theme.PalmEmeraldSoft
 import com.example.ui.theme.SandBorder
 import com.example.ui.theme.SandstoneMuted
 import com.example.ui.theme.SurfaceIvory
@@ -108,6 +122,12 @@ private enum class TaraqqubDestination(
     QUEUE("nav_queue", "الطابور", Icons.Filled.Queue, Icons.Outlined.Queue),
     HISTORY("nav_history", "السجل", Icons.Filled.History, Icons.Outlined.History),
     SETTINGS("nav_settings", "الإعدادات", Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 class MainActivity : ComponentActivity() {
@@ -217,6 +237,19 @@ private fun TaraqqubAuthenticatedShell(
     val queueItems = (queueUiState as? UiState.Success)?.data.orEmpty()
     val rounds = (roundsUiState as? UiState.Success)?.data.orEmpty()
 
+    // Apply optional hardware FLAG_SECURE screenshot/recording protection live
+    DisposableEffect(liveState.screenPrivacyEnabled) {
+        val window = context.findActivity()?.window
+        if (liveState.screenPrivacyEnabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message ->
             snackbarHostState.showSnackbar(message)
@@ -239,7 +272,7 @@ private fun TaraqqubAuthenticatedShell(
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .navigationBarsPadding()
-                        .padding(bottom = if (useNavigationRail) 12.dp else 78.dp)
+                        .padding(bottom = if (useNavigationRail) 12.dp else 82.dp)
                 )
             }
         ) { innerPadding ->
@@ -268,7 +301,7 @@ private fun TaraqqubAuthenticatedShell(
                                     },
                                     label = { Text(dest.label) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = PalmEmerald,
+                                        selectedIconColor = CamelGoldDeep,
                                         selectedTextColor = PalmEmerald,
                                         indicatorColor = CamelGoldSoft,
                                         unselectedIconColor = SandstoneMuted,
@@ -280,14 +313,25 @@ private fun TaraqqubAuthenticatedShell(
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        when (currentDest) {
+                    AnimatedContent(
+                        targetState = currentDest,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 28 }) togetherWith
+                                fadeOut(tween(150))
+                        },
+                        label = "tab_transition",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    ) { dest ->
+                        when (dest) {
                             TaraqqubDestination.LIVE -> LiveBoardScreen(
                                 liveState = liveState,
                                 profile = profile,
                                 queueItems = queueItems,
                                 onConnectLive = viewModel::connectLiveStream,
-                                onStartSimulation = viewModel::startSimulationStream,
+                                onStartSimulation = { user -> viewModel.startSimulationStream(user, burstMode = false) },
+                                onStartBurstSimulation = { user -> viewModel.startSimulationStream(user, burstMode = true) },
                                 onDisconnect = viewModel::disconnectStream,
                                 onStartOrResumeRound = viewModel::startOrResumeRound,
                                 onPauseRound = viewModel::pauseRound,
@@ -321,8 +365,10 @@ private fun TaraqqubAuthenticatedShell(
 
                             TaraqqubDestination.SETTINGS -> SettingsScreen(
                                 profile = profile,
+                                screenPrivacyEnabled = liveState.screenPrivacyEnabled,
                                 initialApiKey = remember { viewModel.loadBridgeApiKey() },
                                 onToggleSetting = viewModel::updateToggleSetting,
+                                onToggleScreenPrivacy = viewModel::setScreenPrivacyEnabled,
                                 onSaveConnectionSettings = viewModel::saveConnectionSettings,
                                 onOpenDeveloperTikTok = { onOpenSafeHttpsUrl(profile.developerTiktokUrl) },
                                 onSignOut = {
@@ -334,7 +380,7 @@ private fun TaraqqubAuthenticatedShell(
                     }
                 }
 
-                // Airy Floating Pill Bottom Navigation Bar (Camel Heritage aesthetic)
+                // Airy Floating Pill Bottom Navigation Bar (Iraqi Lapis & Terracotta aesthetic)
                 if (!useNavigationRail) {
                     FloatingPillBottomBar(
                         currentDest = currentDest,
@@ -360,9 +406,14 @@ private fun FloatingPillBottomBar(
         modifier = modifier
             .fillMaxWidth()
             .height(62.dp)
-            .shadow(elevation = 12.dp, shape = CircleShape, ambientColor = PalmEmerald.copy(alpha = 0.14f), spotColor = PalmEmerald.copy(alpha = 0.14f)),
+            .shadow(
+                elevation = 14.dp,
+                shape = CircleShape,
+                ambientColor = PalmEmerald.copy(alpha = 0.18f),
+                spotColor = PalmEmerald.copy(alpha = 0.18f)
+            ),
         shape = CircleShape,
-        color = SurfaceIvory.copy(alpha = 0.97f),
+        color = SurfaceIvory.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, SandBorder)
     ) {
         Row(
@@ -374,11 +425,26 @@ private fun FloatingPillBottomBar(
         ) {
             TaraqqubDestination.entries.forEach { dest ->
                 val selected = currentDest == dest
+                val bgColor by animateColorAsState(
+                    targetValue = if (selected) CamelGoldSoft else Color.Transparent,
+                    animationSpec = tween(220),
+                    label = "pill_bg"
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) CamelGoldDeep else PalmEmerald.copy(alpha = 0.62f),
+                    animationSpec = tween(200),
+                    label = "pill_tint"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.08f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "pill_scale"
+                )
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (selected) CamelGoldSoft else Color.Transparent)
+                        .background(bgColor)
                         .clickable { onSelect(dest) }
                         .testTag(dest.routeTag),
                     contentAlignment = Alignment.Center
@@ -386,8 +452,10 @@ private fun FloatingPillBottomBar(
                     Icon(
                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                         contentDescription = dest.label,
-                        tint = if (selected) CamelGoldDeep else PalmEmerald.copy(alpha = 0.65f),
-                        modifier = Modifier.size(24.dp)
+                        tint = iconTint,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .scale(iconScale)
                     )
                 }
             }

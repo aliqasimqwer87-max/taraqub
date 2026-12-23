@@ -105,9 +105,9 @@ fun AuthScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFFFAF6EE),
+                        Color(0xFFFAF8F2),
                         AlabasterCanvas,
-                        Color(0xFFEDE4D2)
+                        Color(0xFFE7E0D3)
                     )
                 )
             )

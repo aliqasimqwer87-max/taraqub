@@ -69,7 +69,36 @@ class TaraqqubEngineUnitTest {
     fun urlValidators_enforceEncryptedSchemesOnly() {
         assertTrue(ArabicNormalizer.isValidHttpsUrl("https://www.tiktok.com/@rabie"))
         assertTrue(!ArabicNormalizer.isValidHttpsUrl("http://www.tiktok.com/@rabie"))
+        assertTrue(!ArabicNormalizer.isValidHttpsUrl("https://evil.com@tiktok.com/x"))
         assertTrue(ArabicNormalizer.isValidWssUrl("wss://relay.example.com/live"))
         assertTrue(!ArabicNormalizer.isValidWssUrl("ws://relay.example.com/live"))
+        assertTrue(!ArabicNormalizer.isValidWssUrl("wss://user:pass@relay.example.com/live"))
+    }
+
+    @Test
+    fun sanitizeDisplayText_stripsBidiAndControlCharacters() {
+        val spoofed = "علي\u202E\u200B\u0007 البغدادي\u2066"
+        assertEquals("علي البغدادي", ArabicNormalizer.sanitizeDisplayText(spoofed))
+    }
+
+    @Test
+    fun liveMatchEngine_handlesHeavyBurstDeterministically() {
+        val engine = LiveMatchEngine()
+        engine.startRound(listOf("بغداد", "مدينة بغداد"), smartArabicMatch = true, startNano = 1_000_000L)
+
+        var matchedCount = 0
+        val total = 5_000
+        for (i in 0 until total) {
+            val isAnswer = i % 50 == 0
+            val text = if (isAnswer) "الجواب مدينه بغداد!" else "منورين يا شباب $i"
+            val result = engine.processComment(
+                LiveComment("u$i", "user_$i", "متابع $i", "", text, 1_000_000L + (i * 100_000L), 100L + i, i.toLong())
+            )
+            if (result != null) matchedCount++
+        }
+
+        assertEquals(total / 50, matchedCount)
+        assertEquals(total, engine.getTotalCommentsProcessed())
+        assertEquals(1, engine.getCurrentWinners().first().rank)
     }
 }

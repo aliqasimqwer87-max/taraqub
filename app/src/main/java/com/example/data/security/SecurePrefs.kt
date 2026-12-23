@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Encrypts sensitive local bridge tokens using an Android Keystore hardware-backed AES-256-GCM key.
- * No secrets or keys are hardcoded in source code or stored in plaintext SharedPreferences.
+ * Gracefully recovers if the keystore entry is invalidated after OS/lockscreen resets.
  */
 class SecurePrefs(context: Context) {
 
@@ -23,10 +23,21 @@ class SecurePrefs(context: Context) {
             prefs.edit().remove(KEY_BRIDGE_TOKEN).apply()
             return
         }
+        val cleanKey = apiKey.trim().take(240)
+        runCatching {
+            encryptAndPersist(cleanKey)
+        }.onFailure {
+            // Recover cleanly if KeyStore key was invalidated
+            deleteKeyStoreEntry()
+            runCatching { encryptAndPersist(cleanKey) }
+        }
+    }
+
+    private fun encryptAndPersist(plaintext: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
         val iv = cipher.iv
-        val ciphertext = cipher.doFinal(apiKey.trim().toByteArray(Charsets.UTF_8))
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         val encoded = Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
             Base64.encodeToString(ciphertext, Base64.NO_WRAP)
         prefs.edit().putString(KEY_BRIDGE_TOKEN, encoded).apply()
@@ -42,11 +53,31 @@ class SecurePrefs(context: Context) {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        }.getOrDefault("")
+        }.getOrElse {
+            prefs.edit().remove(KEY_BRIDGE_TOKEN).apply()
+            ""
+        }
+    }
+
+    fun isScreenPrivacyEnabled(): Boolean =
+        prefs.getBoolean(KEY_SCREEN_PRIVACY, false)
+
+    fun setScreenPrivacyEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SCREEN_PRIVACY, enabled).apply()
     }
 
     fun clearAll() {
         prefs.edit().clear().apply()
+        deleteKeyStoreEntry()
+    }
+
+    private fun deleteKeyStoreEntry() {
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+            }
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
@@ -70,6 +101,7 @@ class SecurePrefs(context: Context) {
     companion object {
         private const val PREFS_NAME = "taraqqub_secure_prefs"
         private const val KEY_BRIDGE_TOKEN = "bridge_api_key_enc"
+        private const val KEY_SCREEN_PRIVACY = "screen_privacy_flag_secure"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "taraqqub_aes_gcm_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

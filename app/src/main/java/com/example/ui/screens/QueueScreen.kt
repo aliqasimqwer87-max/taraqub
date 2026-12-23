@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -152,8 +154,13 @@ fun QueueScreen(
                         }
                     }
 
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = (queueItems.size / 40f).coerceIn(0f, 1f),
+                        animationSpec = tween(320),
+                        label = "queue_progress"
+                    )
                     LinearProgressIndicator(
-                        progress = { (queueItems.size / 40f).coerceIn(0f, 1f) },
+                        progress = { animatedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -272,6 +279,7 @@ fun QueueScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
                             .clickable { onActivateItem(idx) }
                             .testTag("queue_item_card_$idx"),
                         shape = RoundedCornerShape(18.dp),

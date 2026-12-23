@@ -128,7 +128,9 @@ fun HistoryScreen(
                 val isSim = round.parsedMode == RoundMode.SIMULATION
                 val winners = round.parsedWinners()
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem(),
                     shape = RoundedCornerShape(20.dp),
                     color = SurfaceIvory,
                     border = BorderStroke(1.dp, SandBorder)
@@ -204,8 +206,10 @@ fun HistoryScreen(
 @Composable
 fun SettingsScreen(
     profile: UserProfile,
+    screenPrivacyEnabled: Boolean,
     initialApiKey: String,
     onToggleSetting: (key: String, value: Boolean) -> Unit,
+    onToggleScreenPrivacy: (Boolean) -> Unit,
     onSaveConnectionSettings: (tiktokUser: String, wssUrl: String, devUrl: String, apiKey: String) -> Unit,
     onOpenDeveloperTikTok: () -> Unit,
     onSignOut: () -> Unit,
@@ -262,6 +266,13 @@ fun SettingsScreen(
                         subtitle = "يبقي كل الإجابات مخفية داخل شاشة الطابور لحماية البث المباشر",
                         checked = profile.privacyMaskInQueue,
                         onCheckedChange = { onToggleSetting("privacyMaskInQueue", it) }
+                    )
+                    HorizontalDivider(color = DividerSand)
+                    ToggleRow(
+                        title = "منع تصوير الشاشة واللقطات",
+                        subtitle = "يُفعّل حماية FLAG_SECURE لمنع تسريب الإجابات عبر لقطات أو تسجيل الشاشة",
+                        checked = screenPrivacyEnabled,
+                        onCheckedChange = onToggleScreenPrivacy
                     )
                     HorizontalDivider(color = DividerSand)
                     ToggleRow(
@@ -369,7 +380,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Filled.Lock, contentDescription = null, tint = PalmEmerald)
                     Text(
-                        text = "الاتصالات محمية بـ HTTPS/WSS فقط، والبيانات معزولة لكل حساب في Firestore، والمفاتيح مشفّرة عبر Android Keystore.",
+                        text = "حماية شاملة: تشفير TLS حديث (HTTPS/WSS فقط) دون إعادة توجيه، تصفية رموز التزييف في التعليقات، عزل البيانات لكل حساب في Firestore، وتشفير المفاتيح عبر Android Keystore مع مسحها عند الخروج.",
                         style = MaterialTheme.typography.bodySmall,
                         color = PalmEmerald
                     )
