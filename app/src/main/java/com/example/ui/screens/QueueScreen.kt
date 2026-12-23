@@ -64,6 +64,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.model.QueueItem
 import com.example.data.model.QueueItemStatus
+import com.example.ui.components.TaraqqubTactileButton
+import com.example.ui.components.formatQueueCounter
 import com.example.ui.theme.AlabasterCanvas
 import com.example.ui.theme.CamelGold
 import com.example.ui.theme.CamelGoldDeep
@@ -147,7 +149,7 @@ fun QueueScreen(
                         }
                         Surface(shape = CircleShape, color = CamelGoldSoft) {
                             Text(
-                                text = "${queueItems.size} / 40",
+                                text = formatQueueCounter(queueItems.size, 40),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = CamelGoldDeep,
@@ -253,18 +255,21 @@ fun QueueScreen(
                             }
                             Text("أضف أول إجابة إلى الطابور", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
                             Text(
-                                "أدرج كلمة أو أكثر لنفس الجولة (مثال: الرياض، مدينة الرياض) وتبقى مخفية عن البث حتى تختار إظهارها.",
+                                "اكتب كلمة أو أكثر لنفس الجولة (مثال: بغداد، مدينة بغداد) وتبقى مخفية حتى تختار إظهارها.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = UmberSecondary
                             )
-                            Button(
+                            TaraqqubTactileButton(
+                                text = "إضافة إجابة جديدة",
                                 onClick = { editingItem = null; showEditor = true },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PalmEmerald, contentColor = OnEmerald),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text("إضافة إجابة جديدة", style = MaterialTheme.typography.labelLarge)
-                            }
+                                leadingIcon = Icons.Filled.Add,
+                                containerColor = PalmEmerald,
+                                contentColor = OnEmerald,
+                                height = 50.dp,
+                                fillMaxWidth = false,
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                modifier = Modifier.testTag("empty_add_answer_button")
+                            )
                         }
                     }
                 }

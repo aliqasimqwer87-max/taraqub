@@ -170,7 +170,12 @@ private fun TaraqqubAppRoot() {
     }
 
     val openSafeHttpsUrl: (String) -> Unit = { rawUrl ->
-        val safeUrl = rawUrl.trim().ifBlank { UserProfile.DEFAULT_DEV_TIKTOK_URL }
+        val trimmed = rawUrl.trim().trimEnd('/')
+        val safeUrl = if (trimmed.isBlank() || trimmed == "https://www.tiktok.com") {
+            UserProfile.DEFAULT_DEV_TIKTOK_URL
+        } else {
+            rawUrl.trim()
+        }
         if (ArabicNormalizer.isValidHttpsUrl(safeUrl) && safeUrl.startsWith("https://")) {
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
@@ -357,10 +362,7 @@ private fun TaraqqubAuthenticatedShell(
                                 onStartOrResumeRound = viewModel::startOrResumeRound,
                                 onPauseRound = viewModel::pauseRound,
                                 onResetRound = viewModel::resetCurrentRound,
-                                onToggleReveal = viewModel::toggleRevealAnswer,
-                                onPeekingChanged = viewModel::setPeeking,
                                 onCompleteAndAdvance = viewModel::completeRoundAndAdvance,
-                                onToggleAvatars = { show -> viewModel.updateToggleSetting("showAvatars", show) },
                                 onNavigateToQueue = { currentDest = TaraqqubDestination.QUEUE }
                             )
 

@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
@@ -63,6 +64,7 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.domain.ArabicNormalizer
 import com.example.ui.components.DeveloperAttributionFooter
+import com.example.ui.components.TaraqqubTactileButton
 import com.example.ui.theme.AlabasterCanvas
 import com.example.ui.theme.CamelGold
 import com.example.ui.theme.EspressoInk
@@ -223,8 +225,14 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("auth_tiktok_username_input"),
-                        label = { Text("اسم مستخدم تيك توك (اختياري الآن)") },
-                        placeholder = { Text("rabie_live") },
+                        label = { Text("اسم حسابك على تيك توك (اختياري)") },
+                        placeholder = {
+                            Text(
+                                "rabieealiraqi",
+                                style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr)
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
                         leadingIcon = {
                             Icon(Icons.Filled.AlternateEmail, contentDescription = null, tint = PalmEmerald)
                         },
@@ -239,52 +247,54 @@ fun AuthScreen(
                         )
                     )
 
-                    Button(
-                        onClick = {
-                            errorMessage = null
-                            isLoading = true
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    val clean = ArabicNormalizer.sanitizeTikTokUsername(tiktokUsername)
-                                    onAuthSuccess(clean)
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = { isLoading = false }
+                    if (isLoading) {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("google_signin_button"),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = PalmEmerald.copy(alpha = 0.85f),
+                                disabledContentColor = OnEmerald
                             )
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("google_signin_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PalmEmerald,
-                            contentColor = OnEmerald
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
-                    ) {
-                        if (isLoading) {
+                        ) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 color = OnEmerald,
                                 strokeWidth = 2.5.dp
                             )
-                        } else {
-                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "الدخول بحساب Google / Gmail",
-                                style = MaterialTheme.typography.titleMedium
-                            )
                         }
+                    } else {
+                        TaraqqubTactileButton(
+                            text = "الدخول بحساب Google",
+                            onClick = {
+                                errorMessage = null
+                                isLoading = true
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        isLoading = false
+                                        val clean = ArabicNormalizer.sanitizeTikTokUsername(tiktokUsername)
+                                        onAuthSuccess(clean)
+                                    },
+                                    onAuthError = { msg ->
+                                        isLoading = false
+                                        errorMessage = msg
+                                    },
+                                    scope = scope,
+                                    onAuthCancelled = { isLoading = false }
+                                )
+                            },
+                            leadingIcon = Icons.Filled.VerifiedUser,
+                            containerColor = PalmEmerald,
+                            contentColor = OnEmerald,
+                            height = 56.dp,
+                            modifier = Modifier.testTag("google_signin_button")
+                        )
                     }
 
                     if (errorMessage != null) {

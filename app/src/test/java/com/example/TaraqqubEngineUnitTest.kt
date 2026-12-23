@@ -101,4 +101,16 @@ class TaraqqubEngineUnitTest {
         assertEquals(total, engine.getTotalCommentsProcessed())
         assertEquals(1, engine.getCurrentWinners().first().rank)
     }
+
+    @Test
+    fun relayPool_buildsDeduplicatedWssCandidatesAndRejectsInsecureUrls() {
+        val candidates = com.example.data.live.TikTokRelayPool.buildCandidates(
+            "wss://fast-a.example.com/live, ws://insecure.example.com/bad, https://wrong.example.com, wss://fast-a.example.com/live"
+        )
+        assertTrue(candidates.contains("wss://fast-a.example.com/live"))
+        assertTrue(candidates.contains(com.example.data.live.TikTokRelayPool.EULER_PRIMARY_WSS))
+        assertTrue(candidates.contains(com.example.data.live.TikTokRelayPool.TIKTOOL_SECONDARY_WSS))
+        assertTrue(candidates.none { it.startsWith("ws://") || it.startsWith("https://") })
+        assertEquals(3, candidates.size)
+    }
 }

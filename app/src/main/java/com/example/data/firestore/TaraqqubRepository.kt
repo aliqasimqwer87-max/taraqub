@@ -82,7 +82,12 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                 .limit(50)
                 .snapshots()
                 .map { snapshot ->
+                    val cutoffMs = System.currentTimeMillis() - ROUND_TTL_MS
                     snapshot.toObjects(RoundHistory::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { round ->
+                            val tsMs = round.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                            tsMs >= cutoffMs
+                        }
                 }
                 .catch { error -> logFlowError(error, OperationType.LIST, path, uid); throw error }
         )
@@ -119,14 +124,19 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 ref.set(payload).await()
-            } else if (initialTiktokUsername.isNotBlank()) {
-                val cleanTiktok = ArabicNormalizer.sanitizeTikTokUsername(initialTiktokUsername).take(40)
-                ref.update(
-                    mapOf(
-                        "tiktokUsername" to cleanTiktok,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            } else {
+                val updates = mutableMapOf<String, Any>()
+                if (initialTiktokUsername.isNotBlank()) {
+                    updates["tiktokUsername"] = ArabicNormalizer.sanitizeTikTokUsername(initialTiktokUsername).take(40)
+                }
+                val existingDevUrl = existing.getString("developerTiktokUrl").orEmpty().trim().trimEnd('/')
+                if (existingDevUrl.isEmpty() || existingDevUrl == "https://www.tiktok.com") {
+                    updates["developerTiktokUrl"] = UserProfile.DEFAULT_DEV_TIKTOK_URL
+                }
+                if (updates.isNotEmpty()) {
+                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                    ref.update(updates).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -298,14 +308,14 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "rank" to w.rank.toLong(),
                     "username" to w.uniqueUsername.take(40),
-                    "comment" to w.commentText.take(120),
+                    "comment" to "",
                     "deltaMs" to w.deltaFromStartMs
                 )
             }
             val payload = mapOf(
                 "userId" to uid,
                 "promptLabel" to promptLabel.trim().take(100),
-                "revealedAnswer" to revealedAnswer.trim().ifBlank { "—" }.take(200),
+                "revealedAnswer" to "—",
                 "tiktokUsername" to ArabicNormalizer.sanitizeTikTokUsername(tiktokUsername).take(40),
                 "totalParticipants" to totalParticipants.coerceIn(0, 1_000_000).toLong(),
                 "topWinners" to winnerMaps,
@@ -313,11 +323,41 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                 "createdAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
+            pruneExpiredRounds()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes round history entries older than 30 minutes (ROUND_TTL_MS) from Firestore.
+     */
+    suspend fun pruneExpiredRounds(): Result<Int> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/rounds"
+        return try {
+            val uid = requireUserId()
+            val cutoffTimestamp = com.google.firebase.Timestamp(
+                java.util.Date(System.currentTimeMillis() - ROUND_TTL_MS)
+            )
+            val expiredSnap = roundsCollection(uid)
+                .whereLessThan("createdAt", cutoffTimestamp)
+                .get()
+                .await()
+            if (expiredSnap.isEmpty) return Result.success(0)
+            expiredSnap.documents.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(expiredSnap.size())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -336,6 +376,10 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
+    }
+
+    companion object {
+        const val ROUND_TTL_MS: Long = 30L * 60L * 1000L
     }
 
     /**

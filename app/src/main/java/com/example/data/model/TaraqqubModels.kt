@@ -62,7 +62,7 @@ data class UserProfile(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     companion object {
-        const val DEFAULT_DEV_TIKTOK_URL = "https://www.tiktok.com/"
+        const val DEFAULT_DEV_TIKTOK_URL = "https://www.tiktok.com/@rabieealiraqi"
     }
 }
 

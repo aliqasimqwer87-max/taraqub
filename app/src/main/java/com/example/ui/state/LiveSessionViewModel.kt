@@ -56,7 +56,9 @@ data class LiveBoardState(
     val screenPrivacyEnabled: Boolean = false,
     val lastWinnerTimestampMs: Long = 0L,
     val isSavingRound: Boolean = false,
-    val isDeletingAccountData: Boolean = false
+    val isDeletingAccountData: Boolean = false,
+    val activeRelayLabel: String = "",
+    val activeRelayLatencyMs: Long = 0L
 )
 
 class LiveSessionViewModel(
@@ -114,6 +116,7 @@ class LiveSessionViewModel(
             result.onFailure {
                 _messages.tryEmit(it.localizedMessage ?: "تعذّر تهيئة ملف الحساب")
             }
+            repository.pruneExpiredRounds()
         }
         startCommentConsumer()
         observeGatewayEvents()
@@ -226,24 +229,32 @@ class LiveSessionViewModel(
                             connectedUsername = event.username,
                             currentMode = RoundMode.LIVE,
                             simulationBurstMode = false,
-                            connectionError = null
+                            connectionError = null,
+                            activeRelayLabel = event.relayLabel,
+                            activeRelayLatencyMs = event.latencyMs
                         )
                         is GatewayEvent.ConnectedSimulation -> state.copy(
                             connectionStatus = LiveConnectionStatus.CONNECTED_SIMULATION,
                             connectedUsername = event.username,
                             currentMode = RoundMode.SIMULATION,
-                            connectionError = null
+                            connectionError = null,
+                            activeRelayLabel = "تجربة محلية",
+                            activeRelayLatencyMs = 0L
                         )
                         GatewayEvent.Disconnected -> state.copy(
                             connectionStatus = LiveConnectionStatus.DISCONNECTED,
                             roundRunning = false,
-                            commentsPerSecond = 0
+                            commentsPerSecond = 0,
+                            activeRelayLabel = "",
+                            activeRelayLatencyMs = 0L
                         )
                         is GatewayEvent.Error -> state.copy(
                             connectionStatus = LiveConnectionStatus.ERROR,
                             connectionError = event.message,
                             roundRunning = false,
-                            commentsPerSecond = 0
+                            commentsPerSecond = 0,
+                            activeRelayLabel = "",
+                            activeRelayLatencyMs = 0L
                         )
                     }
                 }
@@ -272,7 +283,7 @@ class LiveSessionViewModel(
     fun connectLiveStream(usernameInput: String) {
         val cleanUser = ArabicNormalizer.sanitizeTikTokUsername(usernameInput)
         if (!ArabicNormalizer.isValidTikTokUsername(cleanUser)) {
-            _messages.tryEmit("أدخل اسم مستخدم تيك توك صحيح (أحرف وأرقام و _ أو .)")
+            _messages.tryEmit("اكتب اسم حسابك على تيك توك بشكل صحيح")
             return
         }
         val profile = currentProfile()
@@ -423,7 +434,7 @@ class LiveSessionViewModel(
         viewModelScope.launch {
             repository.updateQueueItem(nextItem.id, status = QueueItemStatus.ACTIVE)
         }
-        _messages.tryEmit("تم حفظ الجولة والانتقال إلى (${nextIdx + 1} / ${list.size}) — الإجابة مخفية")
+        _messages.tryEmit("تم حفظ الجولة والانتقال إلى (${nextIdx + 1} من ${list.size})")
     }
 
     fun selectQueueIndex(index: Int) {
@@ -470,7 +481,7 @@ class LiveSessionViewModel(
                 answers = answers,
                 smartArabic = smart
             ).onSuccess {
-                _messages.tryEmit("أُضيفت الإجابة إلى الطابور (${list.size + 1}/40)")
+                _messages.tryEmit("أُضيفت الإجابة إلى الطابور (${list.size + 1} من 40)")
             }.onFailure {
                 _messages.tryEmit(it.localizedMessage ?: "تعذّر حفظ الإجابة")
             }
@@ -563,18 +574,26 @@ class LiveSessionViewModel(
     ) {
         val cleanUser = ArabicNormalizer.sanitizeTikTokUsername(tiktokUsername)
         val cleanWss = wssBridgeUrl.trim()
-        val cleanDevUrl = developerTiktokUrl.trim()
+        val normalizedDev = developerTiktokUrl.trim().trimEnd('/')
+        val cleanDevUrl = if (normalizedDev.isEmpty() || normalizedDev == "https://www.tiktok.com") {
+            UserProfile.DEFAULT_DEV_TIKTOK_URL
+        } else {
+            developerTiktokUrl.trim()
+        }
 
-        if (!ArabicNormalizer.isValidWssUrl(cleanWss)) {
-            _messages.tryEmit("رابط الخادم الوسيط يجب أن يبدأ بـ wss:// فقط للتشفير")
-            return
+        if (cleanWss.isNotEmpty()) {
+            val tokens = cleanWss.split(",", ";", "\n", " ").map { it.trim() }.filter { it.isNotEmpty() }
+            if (tokens.any { !ArabicNormalizer.isValidWssUrl(it) }) {
+                _messages.tryEmit("يجب أن تبدأ جميع روابط الخوادم بـ wss:// أو اترك الحقل فارغاً للتلقائي")
+                return
+            }
         }
         if (!ArabicNormalizer.isValidHttpsUrl(cleanDevUrl)) {
             _messages.tryEmit("رابط صفحة تيك توك يجب أن يبدأ بـ https:// فقط")
             return
         }
 
-        securePrefs.saveBridgeApiKey(bridgeApiKey)
+        securePrefs.saveBridgeApiKey(bridgeApiKey.trim())
         _liveState.update {
             it.copy(
                 connectedUsername = cleanUser,
@@ -587,10 +606,10 @@ class LiveSessionViewModel(
                 mapOf(
                     "tiktokUsername" to cleanUser.take(40),
                     "wssBridgeUrl" to cleanWss.take(240),
-                    "developerTiktokUrl" to cleanDevUrl.ifEmpty { UserProfile.DEFAULT_DEV_TIKTOK_URL }.take(200)
+                    "developerTiktokUrl" to cleanDevUrl.take(200)
                 )
             ).onSuccess {
-                _messages.tryEmit("تم حفظ الإعدادات وتشفير المفتاح محلياً بنجاح")
+                _messages.tryEmit("تم حفظ الإعدادات بنجاح")
             }.onFailure {
                 _messages.tryEmit(it.localizedMessage ?: "تعذّر حفظ الإعدادات")
             }
