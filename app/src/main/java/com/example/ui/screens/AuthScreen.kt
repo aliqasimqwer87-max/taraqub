@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -64,17 +65,19 @@ import com.example.domain.ArabicNormalizer
 import com.example.ui.components.DeveloperAttributionFooter
 import com.example.ui.theme.AlabasterCanvas
 import com.example.ui.theme.CamelGold
-import com.example.ui.theme.CamelGoldSoft
 import com.example.ui.theme.EspressoInk
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.LiveCrimsonSoft
+import com.example.ui.theme.LogoRibbonStageBackdrop
 import com.example.ui.theme.OnEmerald
 import com.example.ui.theme.PalmEmerald
+import com.example.ui.theme.PalmEmeraldLight
 import com.example.ui.theme.SandBorder
 import com.example.ui.theme.SandstoneMuted
 import com.example.ui.theme.SurfaceIvory
 import com.example.ui.theme.SurfaceSand
 import com.example.ui.theme.UmberSecondary
+import com.example.ui.theme.stageBottomArcShape
 
 @Composable
 fun AuthScreen(
@@ -99,91 +102,120 @@ fun AuthScreen(
         )
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFFAF8F2),
-                        AlabasterCanvas,
-                        Color(0xFFE7E0D3)
+            .background(AlabasterCanvas)
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Signature Midnight Tigris Lapis Hero Stage with sweeping Iraqi logo ribbon geometry
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(stageBottomArcShape(32.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(PalmEmerald, Color(0xFF10243E), PalmEmeraldLight.copy(alpha = 0.92f))
                     )
                 )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 520.dp)
-                .align(Alignment.Center)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Spacer(Modifier.height(16.dp))
-
-            // Heritage Emblem
-            Box(
-                modifier = Modifier
-                    .size(104.dp)
-                    .shadow(12.dp, RoundedCornerShape(28.dp), ambientColor = PalmEmerald.copy(alpha = 0.25f))
-                    .clip(RoundedCornerShape(28.dp))
-                    .border(2.dp, CamelGold.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.taraqqub_icon_fg),
-                    contentDescription = "شعار تطبيق ترقّب",
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            LogoRibbonStageBackdrop(
+                accentColor = CamelGold,
+                lineColor = OnEmerald,
+                modifier = Modifier.matchParentSize()
+            )
 
             Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 28.dp, bottom = 58.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "ترقّب",
-                    style = MaterialTheme.typography.displayLarge,
-                    color = EspressoInk
-                )
-                Text(
-                    text = "منصة مسابقات تيك توك لايف بأقصى سرعة وأعلى حماية للبث",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = UmberSecondary,
-                    textAlign = TextAlign.Center
-                )
-            }
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .shadow(20.dp, RoundedCornerShape(28.dp), ambientColor = CamelGold.copy(alpha = 0.45f), spotColor = CamelGold.copy(alpha = 0.4f))
+                        .clip(RoundedCornerShape(28.dp))
+                        .border(2.dp, CamelGold.copy(alpha = 0.72f), RoundedCornerShape(28.dp))
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.taraqqub_icon_fg),
+                        contentDescription = "شعار تطبيق ترقّب",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                HeritagePill(Icons.Filled.Bolt, "رصد لحظي", Modifier.weight(1f))
-                HeritagePill(Icons.Filled.Lock, "إخفاء الإجابة", Modifier.weight(1f))
-                HeritagePill(Icons.Filled.Shield, "توثيق Gmail", Modifier.weight(1f))
-            }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "ترقّب",
+                        style = MaterialTheme.typography.displayLarge,
+                        color = OnEmerald
+                    )
+                    Text(
+                        text = "منصة مسابقات تيك توك لايف بأقصى سرعة وأعلى حماية للبث",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = OnEmerald.copy(alpha = 0.80f),
+                        textAlign = TextAlign.Center
+                    )
+                }
 
-            // Editorial Sign-in Card
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 460.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StageFeaturePill(Icons.Filled.Bolt, "رصد لحظي", Modifier.weight(1f))
+                    StageFeaturePill(Icons.Filled.Lock, "إخفاء الإجابة", Modifier.weight(1f))
+                    StageFeaturePill(Icons.Filled.Shield, "توثيق Gmail", Modifier.weight(1f))
+                }
+            }
+        }
+
+        // Overlapping Floating Sign-in Card
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .offset(y = (-28).dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(26.dp),
                 color = SurfaceIvory,
                 border = BorderStroke(1.dp, SandBorder),
-                shadowElevation = 6.dp
+                shadowElevation = 10.dp
             ) {
                 Column(
                     modifier = Modifier.padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = "تسجيل الدخول وبدء البث",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = EspressoInk
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 6.dp, height = 22.dp)
+                                .clip(CircleShape)
+                                .background(CamelGold)
+                        )
+                        Text(
+                            text = "تسجيل الدخول وبدء البث",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = EspressoInk
+                        )
+                    }
 
                     OutlinedTextField(
                         value = tiktokUsername,
@@ -236,7 +268,8 @@ fun AuthScreen(
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PalmEmerald,
                             contentColor = OnEmerald
-                        )
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
@@ -274,7 +307,7 @@ fun AuthScreen(
                         color = SurfaceSand.copy(alpha = 0.6f)
                     ) {
                         Text(
-                            text = "لحماية الحسابات من البريد الوهمي، يتم التحقق عبر حساب Google / Gmail المعتمد حصراً.",
+                            text = "حماية الحسابات: يُتحقّق من بريد Gmail (@gmail.com) الشخصي حصراً، وتُعزل بيانات كل مضيف بتشفير كامل.",
                             modifier = Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = SandstoneMuted
@@ -283,15 +316,14 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(Modifier.weight(1f))
-
             DeveloperAttributionFooter(onOpenTikTok = onOpenDeveloperTikTok)
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
-private fun HeritagePill(
+private fun StageFeaturePill(
     icon: ImageVector,
     text: String,
     modifier: Modifier = Modifier
@@ -299,8 +331,8 @@ private fun HeritagePill(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = SurfaceIvory,
-        border = BorderStroke(1.dp, SandBorder)
+        color = OnEmerald.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, OnEmerald.copy(alpha = 0.18f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
@@ -309,7 +341,7 @@ private fun HeritagePill(
         ) {
             Icon(icon, contentDescription = null, tint = CamelGold, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
-            Text(text, style = MaterialTheme.typography.labelSmall, color = EspressoInk)
+            Text(text, style = MaterialTheme.typography.labelSmall, color = OnEmerald)
         }
     }
 }

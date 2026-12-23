@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,8 +29,10 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,7 +88,8 @@ fun HistoryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(AlabasterCanvas),
+            .background(AlabasterCanvas)
+            .statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -207,12 +211,14 @@ fun HistoryScreen(
 fun SettingsScreen(
     profile: UserProfile,
     screenPrivacyEnabled: Boolean,
+    isDeletingData: Boolean,
     initialApiKey: String,
     onToggleSetting: (key: String, value: Boolean) -> Unit,
     onToggleScreenPrivacy: (Boolean) -> Unit,
     onSaveConnectionSettings: (tiktokUser: String, wssUrl: String, devUrl: String, apiKey: String) -> Unit,
     onOpenDeveloperTikTok: () -> Unit,
     onSignOut: () -> Unit,
+    onDeleteAllData: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var tiktokDraft by remember(profile.tiktokUsername) { mutableStateOf(profile.tiktokUsername) }
@@ -220,11 +226,13 @@ fun SettingsScreen(
     var devUrlDraft by remember(profile.developerTiktokUrl) { mutableStateOf(profile.developerTiktokUrl) }
     var apiKeyDraft by remember(initialApiKey) { mutableStateOf(initialApiKey) }
     var showApiKey by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(AlabasterCanvas),
+            .background(AlabasterCanvas)
+            .statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -400,13 +408,68 @@ fun SettingsScreen(
                     .height(50.dp)
                     .testTag("sign_out_button"),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.45f))
+                border = BorderStroke(1.dp, SandBorder)
             ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = LiveCrimson)
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = EspressoInk)
                 Spacer(Modifier.width(8.dp))
-                Text("تسجيل الخروج", style = MaterialTheme.typography.labelLarge, color = LiveCrimson)
+                Text("تسجيل الخروج", style = MaterialTheme.typography.labelLarge, color = EspressoInk)
             }
         }
+
+        item {
+            OutlinedButton(
+                onClick = { showDeleteConfirm = true },
+                enabled = !isDeletingData,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("delete_all_data_button"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.45f))
+            ) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = LiveCrimson)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isDeletingData) "جارٍ مسح البيانات..." else "حذف جميع بياناتي نهائياً",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LiveCrimson
+                )
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = SurfaceIvory,
+            title = {
+                Text("حذف جميع البيانات نهائياً؟", style = MaterialTheme.typography.headlineSmall, color = EspressoInk)
+            },
+            text = {
+                Text(
+                    "سيتم حذف طابور الإجابات وسجل الجولات وملف الحساب والمفاتيح المشفّرة نهائياً من السحابة والجهاز، ثم تسجيل الخروج.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = UmberSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteAllData()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = LiveCrimson, contentColor = OnEmerald),
+                    modifier = Modifier.testTag("confirm_delete_all_data_button")
+                ) {
+                    Text("نعم، احذف نهائياً", style = MaterialTheme.typography.labelLarge)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("إلغاء", color = UmberSecondary)
+                }
+            }
+        )
     }
 }
 

@@ -100,12 +100,14 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             path = ref.path
             val existing = ref.get().await()
             if (!existing.exists()) {
-                val cleanName = displayName.trim().ifBlank { "مضيف ترقب" }.take(80)
+                val cleanName = ArabicNormalizer.sanitizeDisplayText(displayName, 80).ifBlank { "مضيف ترقب" }
+                val cleanEmail = ArabicNormalizer.validateAndNormalizeGmail(email)
+                    .getOrDefault(email.trim().lowercase().take(120))
                 val cleanTiktok = ArabicNormalizer.sanitizeTikTokUsername(initialTiktokUsername).take(40)
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to cleanName,
-                    "email" to email.trim().lowercase().take(120),
+                    "email" to cleanEmail,
                     "tiktokUsername" to cleanTiktok,
                     "developerTiktokUrl" to UserProfile.DEFAULT_DEV_TIKTOK_URL,
                     "wssBridgeUrl" to "",
@@ -233,7 +235,12 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun swapQueueOrder(first: QueueItem, second: QueueItem): Result<Unit> {
+    suspend fun swapQueueOrder(
+        first: QueueItem,
+        second: QueueItem,
+        firstNewIndex: Int = second.orderIndex.toInt().coerceIn(0, 39),
+        secondNewIndex: Int = first.orderIndex.toInt().coerceIn(0, 39)
+    ): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/answer_queue"
         return try {
             val uid = requireUserId()
@@ -242,11 +249,11 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             val secondRef = queueCollection(uid).document(second.id)
             batch.update(
                 firstRef,
-                mapOf("orderIndex" to second.orderIndex, "updatedAt" to FieldValue.serverTimestamp())
+                mapOf("orderIndex" to firstNewIndex.toLong(), "updatedAt" to FieldValue.serverTimestamp())
             )
             batch.update(
                 secondRef,
-                mapOf("orderIndex" to first.orderIndex, "updatedAt" to FieldValue.serverTimestamp())
+                mapOf("orderIndex" to secondNewIndex.toLong(), "updatedAt" to FieldValue.serverTimestamp())
             )
             batch.commit().await()
             Result.success(Unit)
@@ -322,6 +329,33 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             val docRef = roundsCollection(uid).document(roundId)
             path = docRef.path
             docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Permanently deletes the authenticated user's queue items, round history, and profile document
+     * (required for Google Play user data deletion compliance).
+     */
+    suspend fun deleteAllUserData(): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val queueSnap = queueCollection(uid).get().await()
+            val roundsSnap = roundsCollection(uid).get().await()
+            val docsToDelete = queueSnap.documents + roundsSnap.documents
+            docsToDelete.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            path = userDoc(uid).path
+            userDoc(uid).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

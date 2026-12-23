@@ -54,7 +54,9 @@ data class LiveBoardState(
     val simulationBurstMode: Boolean = false,
     val bridgeApiKeySet: Boolean = false,
     val screenPrivacyEnabled: Boolean = false,
-    val lastWinnerTimestampMs: Long = 0L
+    val lastWinnerTimestampMs: Long = 0L,
+    val isSavingRound: Boolean = false,
+    val isDeletingAccountData: Boolean = false
 )
 
 class LiveSessionViewModel(
@@ -115,6 +117,25 @@ class LiveSessionViewModel(
         }
         startCommentConsumer()
         observeGatewayEvents()
+        observeQueueClamp()
+    }
+
+    private fun observeQueueClamp() {
+        viewModelScope.launch {
+            queueState.collect { state ->
+                if (state is UiState.Success) {
+                    val list = state.data
+                    _liveState.update { current ->
+                        val maxIdx = (list.size - 1).coerceAtLeast(0)
+                        if (current.activeQueueIndex > maxIdx) {
+                            current.copy(activeQueueIndex = maxIdx, answerVisibility = AnswerVisibilityState.MASKED)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -355,6 +376,7 @@ class LiveSessionViewModel(
     }
 
     fun completeRoundAndAdvance() {
+        if (_liveState.value.isSavingRound) return
         val list = currentQueueItems()
         if (list.isEmpty()) return
         val safeIdx = _liveState.value.activeQueueIndex.coerceIn(0, list.lastIndex)
@@ -364,17 +386,22 @@ class LiveSessionViewModel(
         val mode = _liveState.value.currentMode
         val streamUser = _liveState.value.connectedUsername.ifBlank { currentProfile().tiktokUsername }
 
+        _liveState.update { it.copy(isSavingRound = true) }
         viewModelScope.launch {
-            repository.updateQueueItem(completedItem.id, status = QueueItemStatus.COMPLETED)
-            repository.saveCompletedRound(
-                promptLabel = completedItem.promptLabel.ifBlank { "الجولة ${safeIdx + 1}" },
-                revealedAnswer = completedItem.answers.joinToString(" / "),
-                tiktokUsername = streamUser,
-                totalParticipants = processedCount,
-                winners = winnersSnapshot,
-                mode = mode
-            ).onSuccess {
-                _liveState.update { it.copy(lastRoundSavedAtMs = System.currentTimeMillis()) }
+            try {
+                repository.updateQueueItem(completedItem.id, status = QueueItemStatus.COMPLETED)
+                repository.saveCompletedRound(
+                    promptLabel = completedItem.promptLabel.ifBlank { "الجولة ${safeIdx + 1}" },
+                    revealedAnswer = completedItem.answers.joinToString(" / "),
+                    tiktokUsername = streamUser,
+                    totalParticipants = processedCount,
+                    winners = winnersSnapshot,
+                    mode = mode
+                ).onSuccess {
+                    _liveState.update { it.copy(lastRoundSavedAtMs = System.currentTimeMillis()) }
+                }
+            } finally {
+                _liveState.update { it.copy(isSavingRound = false) }
             }
         }
 
@@ -389,6 +416,7 @@ class LiveSessionViewModel(
                 answerVisibility = AnswerVisibilityState.MASKED,
                 winners = emptyList(),
                 processedCommentsCount = 0,
+                commentsPerSecond = 0,
                 roundRunning = wasRunning
             )
         }
@@ -430,8 +458,9 @@ class LiveSessionViewModel(
             _messages.tryEmit("أدخل إجابة واحدة على الأقل (افصل بينها بفاصلة)")
             return
         }
-        val nextOrder = (list.maxOfOrNull { it.orderIndex }?.toInt() ?: -1) + 1
-        val safeOrder = nextOrder.coerceIn(0, 39)
+        // Pick lowest unused slot within 0..39 to avoid colliding orderIndex after deletions
+        val usedIndices = list.map { it.orderIndex.toInt() }.toSet()
+        val safeOrder = (0..39).firstOrNull { it !in usedIndices } ?: list.size.coerceIn(0, 39)
         val smart = currentProfile().smartArabicMatch
 
         viewModelScope.launch {
@@ -459,12 +488,18 @@ class LiveSessionViewModel(
             _messages.tryEmit("أدخل إجابة واحدة على الأقل")
             return
         }
+        val smart = currentProfile().smartArabicMatch
+        val active = currentActiveItem()
+        if (active?.id == item.id) {
+            matchEngine.startRound(answers, smart)
+            _liveState.update { it.copy(winners = emptyList(), processedCommentsCount = 0) }
+        }
         viewModelScope.launch {
             repository.updateQueueItem(
                 itemId = item.id,
                 promptLabel = ArabicNormalizer.sanitizeDisplayText(promptLabel, 80).ifBlank { item.promptLabel },
                 answers = answers,
-                smartArabic = currentProfile().smartArabicMatch
+                smartArabic = smart
             ).onSuccess {
                 _messages.tryEmit("تم تحديث الإجابة بأمان")
             }.onFailure {
@@ -480,7 +515,12 @@ class LiveSessionViewModel(
         val targetIdx = if (moveUp) idx - 1 else idx + 1
         if (targetIdx !in list.indices) return
         viewModelScope.launch {
-            repository.swapQueueOrder(list[idx], list[targetIdx])
+            repository.swapQueueOrder(
+                first = list[idx],
+                second = list[targetIdx],
+                firstNewIndex = targetIdx.coerceIn(0, 39),
+                secondNewIndex = idx.coerceIn(0, 39)
+            )
         }
     }
 
@@ -558,6 +598,23 @@ class LiveSessionViewModel(
     }
 
     fun loadBridgeApiKey(): String = securePrefs.getBridgeApiKey()
+
+    fun deleteAllUserDataAndSignOut(onReadyToSignOut: () -> Unit) {
+        if (_liveState.value.isDeletingAccountData) return
+        _liveState.update { it.copy(isDeletingAccountData = true) }
+        liveGateway.disconnect()
+        viewModelScope.launch {
+            repository.deleteAllUserData()
+                .onSuccess {
+                    teardownBeforeSignOut()
+                    onReadyToSignOut()
+                }
+                .onFailure {
+                    _liveState.update { state -> state.copy(isDeletingAccountData = false) }
+                    _messages.tryEmit("تعذّر حذف البيانات السحابية — تحقّق من الاتصال وأعد المحاولة")
+                }
+        }
+    }
 
     fun teardownBeforeSignOut() {
         liveGateway.disconnect()

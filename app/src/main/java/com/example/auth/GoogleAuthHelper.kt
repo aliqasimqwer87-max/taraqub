@@ -9,7 +9,9 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.BuildConfig
 import com.example.R
+import com.example.domain.ArabicNormalizer
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -37,8 +39,15 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
-        onAuthSuccess()
+    val existing = Firebase.auth.currentUser
+    if (existing != null) {
+        val emailCheck = ArabicNormalizer.validateAndNormalizeGmail(existing.email.orEmpty())
+        if (emailCheck.isSuccess) {
+            onAuthSuccess()
+        } else {
+            Firebase.auth.signOut()
+            onUnauthenticated()
+        }
         return
     }
     val activity = context.findActivity() ?: run {
@@ -65,8 +74,16 @@ fun attemptAutoSignIn(
             val credential = credentialManager.getCredential(activity, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
-                onAuthSuccess()
+                val authResult = Firebase.auth
+                    .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
+                    .await()
+                val emailCheck = ArabicNormalizer.validateAndNormalizeGmail(authResult.user?.email.orEmpty())
+                if (emailCheck.isSuccess) {
+                    onAuthSuccess()
+                } else {
+                    Firebase.auth.signOut()
+                    onUnauthenticated()
+                }
             } else {
                 onUnauthenticated()
             }
@@ -93,7 +110,7 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("إعدادات Google Sign-In غير مكتملة (default_web_client_id)")
+        onAuthError("إعدادات Google Sign-In غير مكتملة")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -106,19 +123,32 @@ fun onGoogleSignInClicked(
             val credential = credentialManager.getCredential(activity, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
-                onAuthSuccess()
+                val authResult = Firebase.auth
+                    .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
+                    .await()
+                val email = authResult.user?.email.orEmpty()
+                val emailCheck = ArabicNormalizer.validateAndNormalizeGmail(email)
+                if (emailCheck.isSuccess) {
+                    onAuthSuccess()
+                } else {
+                    // Enforce strict @gmail.com policy server-verified after Google Sign-In
+                    withContext(NonCancellable) {
+                        runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+                        Firebase.auth.signOut()
+                    }
+                    onAuthError("يُقبل حساب Gmail الشخصي (@gmail.com) حصراً لمنع الحسابات الوهمية")
+                }
             } else {
                 onAuthError("نوع بيانات الدخول غير مدعوم")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            if (BuildConfig.DEBUG) Log.w("Auth", "Google Sign-In cancelled: ${e.message}")
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول بـ Google")
+            if (BuildConfig.DEBUG) Log.e("Auth", "Google Sign-In failed", e)
+            onAuthError("تعذّر إتمام تسجيل الدخول بـ Google — تحقّق من الاتصال وحاول مجدداً")
         }
     }
 }
@@ -133,7 +163,7 @@ fun signOutUser(
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
+                if (BuildConfig.DEBUG) Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
                 Firebase.auth.signOut()
                 onComplete()

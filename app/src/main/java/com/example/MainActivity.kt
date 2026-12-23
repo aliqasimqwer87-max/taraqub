@@ -13,6 +13,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -181,6 +183,15 @@ private fun TaraqqubAppRoot() {
     }
 
     val user = currentUser
+    val view = LocalView.current
+    DisposableEffect(user == null) {
+        val window = context.findActivity()?.window
+        if (window != null) {
+            WindowInsetsControllerCompat(window, view).isAppearanceLightStatusBars = false
+        }
+        onDispose {}
+    }
+
     if (user == null) {
         AuthScreen(
             onAuthSuccess = { handle ->
@@ -260,6 +271,17 @@ private fun TaraqqubAuthenticatedShell(
         currentDest = TaraqqubDestination.LIVE
     }
 
+    // Edge-to-edge contrast: white status icons on Midnight Lapis stage (LIVE), dark icons on light tabs
+    val view = LocalView.current
+    val isDarkTop = currentDest == TaraqqubDestination.LIVE
+    DisposableEffect(isDarkTop) {
+        val window = context.findActivity()?.window
+        if (window != null) {
+            WindowInsetsControllerCompat(window, view).isAppearanceLightStatusBars = !isDarkTop
+        }
+        onDispose {}
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
@@ -280,7 +302,6 @@ private fun TaraqqubAuthenticatedShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .statusBarsPadding()
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (useNavigationRail) {
@@ -366,6 +387,7 @@ private fun TaraqqubAuthenticatedShell(
                             TaraqqubDestination.SETTINGS -> SettingsScreen(
                                 profile = profile,
                                 screenPrivacyEnabled = liveState.screenPrivacyEnabled,
+                                isDeletingData = liveState.isDeletingAccountData,
                                 initialApiKey = remember { viewModel.loadBridgeApiKey() },
                                 onToggleSetting = viewModel::updateToggleSetting,
                                 onToggleScreenPrivacy = viewModel::setScreenPrivacyEnabled,
@@ -374,6 +396,11 @@ private fun TaraqqubAuthenticatedShell(
                                 onSignOut = {
                                     viewModel.teardownBeforeSignOut()
                                     signOutUser(credentialManager, scope)
+                                },
+                                onDeleteAllData = {
+                                    viewModel.deleteAllUserDataAndSignOut {
+                                        signOutUser(credentialManager, scope)
+                                    }
                                 }
                             )
                         }

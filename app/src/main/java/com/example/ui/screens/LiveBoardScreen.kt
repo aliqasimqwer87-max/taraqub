@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -60,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,19 +81,21 @@ import com.example.ui.state.LiveBoardState
 import com.example.ui.theme.AlabasterCanvas
 import com.example.ui.theme.CamelGold
 import com.example.ui.theme.CamelGoldDeep
-import com.example.ui.theme.CamelGoldSoft
 import com.example.ui.theme.EspressoInk
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.LiveCrimsonSoft
+import com.example.ui.theme.LogoRibbonStageBackdrop
 import com.example.ui.theme.OchreSoft
 import com.example.ui.theme.OchreWarning
 import com.example.ui.theme.OnEmerald
 import com.example.ui.theme.PalmEmerald
+import com.example.ui.theme.PalmEmeraldLight
 import com.example.ui.theme.PalmEmeraldSoft
 import com.example.ui.theme.ReadexProFont
 import com.example.ui.theme.SandBorder
 import com.example.ui.theme.SurfaceIvory
 import com.example.ui.theme.UmberSecondary
+import com.example.ui.theme.stageBottomArcShape
 
 @Composable
 fun LiveBoardScreen(
@@ -125,124 +131,167 @@ fun LiveBoardScreen(
         modifier = modifier
             .fillMaxSize()
             .background(AlabasterCanvas),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Editorial Minimal Header: Official Iraqi Logo + Title + Live Badge + Avatar Speed Toggle
+        // Signature Edge-to-Edge Midnight Tigris Lapis Broadcast Stage
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiveStatusBadge(status = liveState.connectionStatus)
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.taraqqub_icon_fg),
-                        contentDescription = "شعار ترقّب",
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, CamelGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                    )
-                    Text(
-                        text = "ترقّب",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = EspressoInk
-                    )
-                }
-
-                IconButton(
-                    onClick = { onToggleAvatars(!profile.showAvatars) },
-                    modifier = Modifier
-                        .background(
-                            if (profile.showAvatars) SurfaceIvory else PalmEmeraldSoft,
-                            CircleShape
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(stageBottomArcShape(26.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(PalmEmerald, Color(0xFF10243E), PalmEmeraldLight.copy(alpha = 0.94f))
                         )
-                        .testTag("toggle_avatars_speed_chip")
-                ) {
-                    Icon(
-                        imageVector = if (profile.showAvatars) Icons.Filled.AccountCircle else Icons.Filled.Speed,
-                        contentDescription = if (profile.showAvatars) "إخفاء صور المتابعين للسرعة" else "إظهار صور المتابعين",
-                        tint = if (profile.showAvatars) UmberSecondary else PalmEmerald
                     )
-                }
-            }
-        }
+            ) {
+                LogoRibbonStageBackdrop(
+                    accentColor = CamelGold,
+                    lineColor = OnEmerald,
+                    modifier = Modifier.matchParentSize()
+                )
 
-        // Simulation banner only when simulating
-        if (liveState.connectionStatus == LiveConnectionStatus.CONNECTED_SIMULATION) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = OchreSoft,
-                    border = BorderStroke(1.dp, OchreWarning.copy(alpha = 0.3f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 12.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Stage Top Header Bar
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (liveState.simulationBurstMode) {
-                                "اختبار ضغط عالٍ محلي (~45 تعليق/ث) — التطبيق يعالجها بسلاسة."
-                            } else {
-                                "وضع تجربة محلي — التعليقات تجريبية لاختبار السرعة وحماية البث."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OchreWarning,
+                        LiveStatusBadge(status = liveState.connectionStatus)
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.taraqqub_icon_fg),
+                                contentDescription = "شعار ترقّب",
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, CamelGold.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                            )
+                            Text(
+                                text = "ترقّب",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = OnEmerald
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onToggleAvatars(!profile.showAvatars) },
+                            modifier = Modifier
+                                .background(
+                                    if (profile.showAvatars) OnEmerald.copy(alpha = 0.12f) else CamelGold.copy(alpha = 0.28f),
+                                    CircleShape
+                                )
+                                .testTag("toggle_avatars_speed_chip")
+                        ) {
+                            Icon(
+                                imageVector = if (profile.showAvatars) Icons.Filled.AccountCircle else Icons.Filled.Speed,
+                                contentDescription = if (profile.showAvatars) "إخفاء صور المتابعين للسرعة" else "إظهار صور المتابعين",
+                                tint = OnEmerald
+                            )
+                        }
+                    }
+
+                    // Compact Live Telemetry Strip (only crisp key metrics)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StageMetricChip(
+                            label = "المرصود",
+                            value = "${liveState.processedCommentsCount}",
+                            modifier = Modifier.weight(1f)
+                        )
+                        StageMetricChip(
+                            label = "السرعة",
+                            value = if (liveState.commentsPerSecond > 0) "${liveState.commentsPerSecond}/ث" else "جاهز",
+                            modifier = Modifier.weight(1f)
+                        )
+                        StageMetricChip(
+                            label = "الحماية",
+                            value = if (liveState.screenPrivacyEnabled) "مقفل" else "محمي",
+                            highlight = liveState.screenPrivacyEnabled,
                             modifier = Modifier.weight(1f)
                         )
                     }
+
+                    // Simulation Badge inside stage when testing
+                    if (liveState.connectionStatus == LiveConnectionStatus.CONNECTED_SIMULATION) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = OchreWarning.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, OchreWarning.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = if (liveState.simulationBurstMode) {
+                                    "اختبار ضغط عالٍ محلي (~45 تعليق/ث) — المطابقة تعمل بالذاكرة الفورية."
+                                } else {
+                                    "وضع تجربة محلي — التعليقات المعروضة تجريبية لاختبار البث."
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OnEmerald
+                            )
+                        }
+                    }
+
+                    // Broadcast-Safe Answer Vault Card framed on the Midnight Lapis stage
+                    BroadcastSafeAnswerCard(
+                        promptLabel = activeItem?.promptLabel ?: "الجولة الحالية",
+                        answers = activeItem?.answers.orEmpty(),
+                        visibility = liveState.answerVisibility,
+                        roundIndexDisplay = if (queueItems.isEmpty()) "0 / 40" else "${safeIndex + 1} / ${queueItems.size}",
+                        onToggleReveal = onToggleReveal,
+                        onPeekingChanged = onPeekingChanged
+                    )
                 }
             }
         }
 
-        // Hero Spoiler-Safe Answer Vault Card
-        item {
-            BroadcastSafeAnswerCard(
-                promptLabel = activeItem?.promptLabel ?: "الجولة الحالية",
-                answers = activeItem?.answers.orEmpty(),
-                visibility = liveState.answerVisibility,
-                roundIndexDisplay = if (queueItems.isEmpty()) "0 / 40" else "${safeIndex + 1} / ${queueItems.size}",
-                onToggleReveal = onToggleReveal,
-                onPeekingChanged = onPeekingChanged
-            )
-        }
-
-        // Animated 3-Column Iraqi Lapis & Terracotta Winner Podium
+        // Sculpted 3-Column Iraqi Podium directly below the stage
         item {
             HeritageWinnerPodium(
                 winners = liveState.winners,
                 showAvatars = profile.showAvatars,
-                answerRevealed = isAnswerRevealed
+                answerRevealed = isAnswerRevealed,
+                modifier = Modifier.padding(horizontal = 18.dp)
             )
         }
 
-        // Clean Tactile Round Controls Strip
+        // Crisp Broadcast Controls Dock
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = if (liveState.roundRunning) onPauseRound else onStartOrResumeRound,
                     modifier = Modifier
                         .weight(1.1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("play_pause_round_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (liveState.roundRunning) OchreSoft else PalmEmeraldSoft,
-                        contentColor = if (liveState.roundRunning) OchreWarning else PalmEmerald
+                        containerColor = if (liveState.roundRunning) OchreSoft else PalmEmerald,
+                        contentColor = if (liveState.roundRunning) OchreWarning else OnEmerald
                     ),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp)
                 ) {
                     Icon(
                         imageVector = if (liveState.roundRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -259,7 +308,7 @@ fun LiveBoardScreen(
                 OutlinedButton(
                     onClick = onResetRound,
                     modifier = Modifier
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("reset_round_button"),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, SandBorder)
@@ -269,9 +318,10 @@ fun LiveBoardScreen(
 
                 Button(
                     onClick = if (queueItems.isEmpty()) onNavigateToQueue else onCompleteAndAdvance,
+                    enabled = !liveState.isSavingRound,
                     modifier = Modifier
                         .weight(1.1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("next_queue_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -291,11 +341,12 @@ fun LiveBoardScreen(
             }
         }
 
-        // Compact Expandable Stream Connector with Throughput Telemetry & Burst Stress Test
+        // Expandable Encrypted Stream Connector + Burst Stress Test
         item {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
                     .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy)),
                 shape = RoundedCornerShape(20.dp),
                 color = SurfaceIvory,
@@ -330,9 +381,8 @@ fun LiveBoardScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                val speedSuffix = if (liveState.commentsPerSecond > 0) " • ${liveState.commentsPerSecond}/ث" else ""
                                 Text(
-                                    text = "${liveState.processedCommentsCount} تعليق مرصود • ${liveState.winners.size} فائز$speedSuffix",
+                                    text = "${liveState.winners.size} فائز مسجّل • اضغط للتحكم بالاتصال",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = UmberSecondary,
                                     fontFamily = ReadexProFont
@@ -464,6 +514,44 @@ fun LiveBoardScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StageMetricChip(
+    label: String,
+    value: String,
+    highlight: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = if (highlight) CamelGold.copy(alpha = 0.25f) else OnEmerald.copy(alpha = 0.08f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlight) CamelGold.copy(alpha = 0.55f) else OnEmerald.copy(alpha = 0.14f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = OnEmerald,
+                fontFamily = ReadexProFont,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = OnEmerald.copy(alpha = 0.7f),
+                maxLines = 1
+            )
         }
     }
 }

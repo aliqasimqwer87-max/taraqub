@@ -579,7 +579,7 @@ private fun PodiumColumn(
         else -> RankBronze
     }
     val pedestalBrush = when (rank) {
-        1 -> Brush.verticalGradient(listOf(CamelGoldSoft, CamelGoldGlow, CamelGold.copy(alpha = 0.88f)))
+        1 -> Brush.verticalGradient(listOf(CamelGold, Color(0xFFBC4224)))
         2 -> Brush.verticalGradient(listOf(RankSilverSoft, Color(0xFFD5DCE6)))
         else -> Brush.verticalGradient(listOf(RankBronzeSoft, Color(0xFFE5CFC0)))
     }
@@ -652,16 +652,26 @@ private fun PodiumColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(animatedHeight)
-                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp))
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = if (isFirst) 10.dp else 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp))
                 .background(pedestalBrush)
                 .border(
-                    width = if (isFirst) 1.2.dp else 0.6.dp,
+                    width = if (isFirst) 1.dp else 0.6.dp,
                     color = ringColor.copy(alpha = 0.42f),
-                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = if (isFirst) 10.dp else 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
                 )
                 .padding(horizontal = 6.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
+            // Signature lapis dot echo of the official Taraqqub logo's top terracotta winner block
+            if (isFirst) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                        .size(12.dp)
+                        .background(PalmEmerald, CircleShape)
+                )
+            }
             AnimatedContent(
                 targetState = winner,
                 transitionSpec = {
@@ -673,7 +683,7 @@ private fun PodiumColumn(
                     Text(
                         text = "بانتظار...",
                         style = MaterialTheme.typography.bodySmall,
-                        color = UmberSecondary.copy(alpha = 0.72f),
+                        color = if (isFirst) OnEmerald.copy(alpha = 0.85f) else UmberSecondary.copy(alpha = 0.72f),
                         textAlign = TextAlign.Center
                     )
                 } else {
