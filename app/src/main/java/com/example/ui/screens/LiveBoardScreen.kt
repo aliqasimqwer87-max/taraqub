@@ -121,6 +121,7 @@ fun LiveBoardScreen(
     val activeItem = queueItems.getOrNull(safeIndex)
     val isConnected = liveState.connectionStatus == LiveConnectionStatus.CONNECTED_LIVE ||
         liveState.connectionStatus == LiveConnectionStatus.CONNECTED_SIMULATION
+    val isConnectingOrReconnecting = liveState.connectionStatus == LiveConnectionStatus.CONNECTING
 
     LazyColumn(
         modifier = modifier
@@ -161,7 +162,10 @@ fun LiveBoardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LiveStatusBadge(status = liveState.connectionStatus)
+                        LiveStatusBadge(
+                            status = liveState.connectionStatus,
+                            isReconnecting = liveState.isReconnecting
+                        )
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -262,6 +266,22 @@ fun LiveBoardScreen(
                                 textAlign = TextAlign.Center
                             )
                         }
+                    } else if (liveState.isReconnecting) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = OchreWarning.copy(alpha = 0.24f),
+                            border = BorderStroke(1.dp, OchreWarning.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = liveState.connectionError ?: "جارٍ إعادة الاتصال تلقائياً بالبث — الفائزون محفوظون.",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OnEmerald,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
@@ -308,6 +328,7 @@ fun LiveBoardScreen(
                         }
                         Text(
                             text = when {
+                                liveState.isReconnecting -> "يُعاد الاتصال تلقائياً بالبث الآن — لا تحتاج لأي إجراء."
                                 queueItems.isEmpty() -> "أضف الإجابة من تبويب الطابور ثم ابدأ الرصد ليظهر الفائزون هنا."
                                 !isConnected -> "اضغط أيقونة الاتصال في الأعلى لربط البث بأسرع خادم تلقائياً."
                                 !liveState.roundRunning -> "اضغط زر «بدء» لرصد أسرع المتابعين الذين يكتبون الإجابة الصحيحة."
@@ -408,7 +429,7 @@ fun LiveBoardScreen(
                             color = UmberSecondary
                         )
                     }
-                    if (isConnected) {
+                    if (isConnected || isConnectingOrReconnecting) {
                         IconButton(
                             onClick = {
                                 onDisconnect()
@@ -525,10 +546,14 @@ fun LiveBoardScreen(
                 }
 
                 if (liveState.connectionError != null) {
+                    val isSoftReconnect = liveState.isReconnecting
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = LiveCrimsonSoft,
-                        border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.25f))
+                        color = if (isSoftReconnect) OchreSoft else LiveCrimsonSoft,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSoftReconnect) OchreWarning.copy(alpha = 0.35f) else LiveCrimson.copy(alpha = 0.25f)
+                        )
                     ) {
                         Text(
                             text = liveState.connectionError,
@@ -536,7 +561,7 @@ fun LiveBoardScreen(
                                 .fillMaxWidth()
                                 .padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
-                            color = LiveCrimson
+                            color = if (isSoftReconnect) OchreWarning else LiveCrimson
                         )
                     }
                 }

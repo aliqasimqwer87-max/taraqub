@@ -117,7 +117,8 @@ import com.example.ui.theme.YearOfTheCamelFont
 @Composable
 fun LiveStatusBadge(
     status: LiveConnectionStatus,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isReconnecting: Boolean = false
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
     val pulseAlpha by infiniteTransition.animateFloat(
@@ -133,12 +134,13 @@ fun LiveStatusBadge(
         label = "pulse_scale"
     )
 
-    val (label, dotColor, bgColor) = when (status) {
-        LiveConnectionStatus.CONNECTED_LIVE -> Triple("مباشر", LiveCrimson, LiveCrimsonSoft)
-        LiveConnectionStatus.CONNECTED_SIMULATION -> Triple("تجربة", OchreWarning, OchreSoft)
-        LiveConnectionStatus.CONNECTING -> Triple("جارٍ الربط", PalmEmerald, PalmEmeraldSoft)
-        LiveConnectionStatus.ERROR -> Triple("تنبيه", LiveCrimson, LiveCrimsonSoft)
-        LiveConnectionStatus.DISCONNECTED -> Triple("غير متصل", UmberSecondary, SurfaceSand)
+    val (label, dotColor, bgColor) = when {
+        status == LiveConnectionStatus.CONNECTED_LIVE -> Triple("مباشر", LiveCrimson, LiveCrimsonSoft)
+        status == LiveConnectionStatus.CONNECTED_SIMULATION -> Triple("تجربة", OchreWarning, OchreSoft)
+        status == LiveConnectionStatus.CONNECTING && isReconnecting -> Triple("إعادة ربط", OchreWarning, OchreSoft)
+        status == LiveConnectionStatus.CONNECTING -> Triple("جارٍ الربط", PalmEmerald, PalmEmeraldSoft)
+        status == LiveConnectionStatus.ERROR -> Triple("تنبيه", LiveCrimson, LiveCrimsonSoft)
+        else -> Triple("غير متصل", UmberSecondary, SurfaceSand)
     }
 
     val isPulsing = status == LiveConnectionStatus.CONNECTED_LIVE ||

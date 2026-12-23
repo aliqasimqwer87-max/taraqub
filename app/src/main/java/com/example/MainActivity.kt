@@ -92,6 +92,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutUser
 import com.example.data.firestore.TaraqqubRepository
 import com.example.data.live.DefaultTikTokLiveGateway
+import com.example.data.model.LiveConnectionStatus
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.security.SecurePrefs
@@ -263,6 +264,23 @@ private fun TaraqqubAuthenticatedShell(
         }
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    // Keep screen awake during active live sessions or auto-reconnect so Android does not drop the socket
+    val keepScreenOn = liveState.roundRunning ||
+        liveState.connectionStatus == LiveConnectionStatus.CONNECTED_LIVE ||
+        liveState.connectionStatus == LiveConnectionStatus.CONNECTED_SIMULATION ||
+        liveState.connectionStatus == LiveConnectionStatus.CONNECTING
+    DisposableEffect(keepScreenOn) {
+        val window = context.findActivity()?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 

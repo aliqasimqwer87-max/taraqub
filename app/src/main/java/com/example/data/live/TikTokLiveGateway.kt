@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -22,6 +23,8 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
@@ -47,6 +50,11 @@ interface TikTokLiveGateway {
 
 sealed interface GatewayEvent {
     data object Connecting : GatewayEvent
+    data class Reconnecting(
+        val attempt: Int,
+        val nextRetrySeconds: Int,
+        val message: String
+    ) : GatewayEvent
     data class ConnectedLive(
         val username: String,
         val usingCustomRelay: Boolean = false,
@@ -56,6 +64,21 @@ sealed interface GatewayEvent {
     data class ConnectedSimulation(val username: String) : GatewayEvent
     data object Disconnected : GatewayEvent
     data class Error(val message: String) : GatewayEvent
+}
+
+/**
+ * Pure Kotlin exponential backoff schedule for automatic TikTok Live reconnection.
+ */
+object ReconnectBackoff {
+    private val DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
+    const val STABLE_CONNECTION_RESET_MS = 15_000L
+    const val OFFLINE_RETRY_DELAY_MS = 12_000L
+
+    fun nextDelayMs(attempt: Int): Long {
+        if (attempt <= 1) return DELAYS_MS.first()
+        val index = (attempt - 1).coerceAtMost(DELAYS_MS.lastIndex)
+        return DELAYS_MS[index]
+    }
 }
 
 /**
@@ -208,38 +231,78 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
     override val statusEvents: SharedFlow<GatewayEvent> = _statusEvents.asSharedFlow()
 
     // Hardened TLS-only client — no plaintext downgrade, no redirects (SSRF mitigation)
+    // 30s ping interval keeps carrier/NAT mappings alive without killing slightly slow public relays
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
         .followRedirects(false)
         .followSslRedirects(false)
-        .connectTimeout(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
+
+    private val reconnectScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val userRequestedDisconnect = AtomicBoolean(true)
+    private val reconnectAttempt = AtomicInteger(0)
+
+    @Volatile
+    private var desiredUsername: String = ""
+    @Volatile
+    private var desiredWssBridgeUrl: String = ""
+    @Volatile
+    private var desiredApiKey: String = ""
 
     @Volatile
     private var activeWebSocket: WebSocket? = null
     private val racingSockets = java.util.concurrent.CopyOnWriteArrayList<WebSocket>()
     private var simulationJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var stableResetJob: Job? = null
 
     override fun connectLive(username: String, wssBridgeUrl: String, apiKey: String) {
-        disconnect()
+        stopActiveResources()
         val cleanUser = ArabicNormalizer.sanitizeTikTokUsername(username)
         if (!ArabicNormalizer.isValidTikTokUsername(cleanUser)) {
+            userRequestedDisconnect.set(true)
+            desiredUsername = ""
             _statusEvents.tryEmit(GatewayEvent.Error("اكتب اسم حساب تيك توك صحيحاً أولاً."))
             return
         }
 
+        desiredUsername = cleanUser
+        desiredWssBridgeUrl = wssBridgeUrl
+        desiredApiKey = apiKey.trim()
+        userRequestedDisconnect.set(false)
+        reconnectAttempt.set(0)
+
+        openRelayRace(
+            cleanUser = cleanUser,
+            wssBridgeUrl = desiredWssBridgeUrl,
+            apiKey = desiredApiKey,
+            isReconnect = false
+        )
+    }
+
+    private fun openRelayRace(
+        cleanUser: String,
+        wssBridgeUrl: String,
+        apiKey: String,
+        isReconnect: Boolean
+    ) {
+        if (userRequestedDisconnect.get()) return
         val candidates = TikTokRelayPool.buildCandidates(wssBridgeUrl)
         val genId = raceGeneration.incrementAndGet()
-        val winnerChosen = java.util.concurrent.atomic.AtomicBoolean(false)
-        val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
-        val highestPriorityError = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val winnerChosen = AtomicBoolean(false)
+        val failedCount = AtomicInteger(0)
+        val highestPriorityCode = java.util.concurrent.atomic.AtomicReference<Int?>(null)
         val encodedUser = URLEncoder.encode(cleanUser, "UTF-8")
         val cleanKey = apiKey.trim()
         val startNano = System.nanoTime()
 
-        _statusEvents.tryEmit(GatewayEvent.Connecting)
+        if (!isReconnect) {
+            _statusEvents.tryEmit(GatewayEvent.Connecting)
+        }
 
         for (baseUrl in candidates) {
             val isBuiltIn = baseUrl in TikTokRelayPool.DEFAULT_BUILT_IN_RELAYS
@@ -258,8 +321,8 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
             val requestBuilder = try {
                 Request.Builder().url(finalUrl)
             } catch (_: IllegalArgumentException) {
-                if (failedCount.incrementAndGet() == candidates.size && !winnerChosen.get()) {
-                    _statusEvents.tryEmit(GatewayEvent.Error("تعذّر تجهيز الاتصال بالبث المباشر."))
+                if (failedCount.incrementAndGet() >= candidates.size && !winnerChosen.get()) {
+                    handleAllCandidatesFailed(genId, highestPriorityCode.get(), cleanKey)
                 }
                 continue
             }
@@ -274,7 +337,7 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                 requestBuilder.build(),
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
-                        if (raceGeneration.get() != genId) {
+                        if (raceGeneration.get() != genId || userRequestedDisconnect.get()) {
                             webSocket.cancel()
                             return
                         }
@@ -288,6 +351,13 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                                 }
                             }
                             racingSockets.clear()
+                            stableResetJob?.cancel()
+                            stableResetJob = reconnectScope.launch {
+                                delay(ReconnectBackoff.STABLE_CONNECTION_RESET_MS)
+                                if (raceGeneration.get() == genId && activeWebSocket === webSocket) {
+                                    reconnectAttempt.set(0)
+                                }
+                            }
                             _statusEvents.tryEmit(
                                 GatewayEvent.ConnectedLive(
                                     username = cleanUser,
@@ -313,25 +383,26 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                     }
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        if (raceGeneration.get() != genId) return
+                        if (raceGeneration.get() != genId || userRequestedDisconnect.get()) return
                         racingSockets.remove(webSocket)
+                        val code = response?.code
 
                         if (activeWebSocket === webSocket) {
                             activeWebSocket = null
-                            val msg = friendlyErrorForCode(response?.code)
-                            _statusEvents.tryEmit(GatewayEvent.Error(msg))
+                            stableResetJob?.cancel()
+                            if ((code == 401 || code == 403) && cleanKey.isNotEmpty()) {
+                                userRequestedDisconnect.set(true)
+                                _statusEvents.tryEmit(GatewayEvent.Error(friendlyErrorForCode(code)))
+                                return
+                            }
+                            scheduleReconnect(genId = genId, reasonCode = code)
                             return
                         }
 
                         if (!winnerChosen.get()) {
-                            val code = response?.code
-                            if (code == 404 || code == 429 || code == 401 || code == 403) {
-                                highestPriorityError.compareAndSet(null, friendlyErrorForCode(code))
-                            }
+                            updatePriorityCode(highestPriorityCode, code)
                             if (failedCount.incrementAndGet() >= candidates.size) {
-                                val safeMsg = highestPriorityError.get()
-                                    ?: "تعذّر الوصول لأي خادم بث الآن. تأكّد من الإنترنت وأن الحساب مباشر."
-                                _statusEvents.tryEmit(GatewayEvent.Error(safeMsg))
+                                handleAllCandidatesFailed(genId, highestPriorityCode.get(), cleanKey)
                             }
                         }
                     }
@@ -339,11 +410,92 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                         if (raceGeneration.get() != genId || activeWebSocket !== webSocket) return
                         activeWebSocket = null
-                        _statusEvents.tryEmit(GatewayEvent.Disconnected)
+                        stableResetJob?.cancel()
+                        if (userRequestedDisconnect.get()) {
+                            _statusEvents.tryEmit(GatewayEvent.Disconnected)
+                            return
+                        }
+                        // Server closed connection (idle recycle, 1000, 1001, etc.) — seamlessly keep alive
+                        scheduleReconnect(genId = genId, reasonCode = code)
                     }
                 }
             )
             racingSockets.add(candidateSocket)
+        }
+    }
+
+    private fun updatePriorityCode(
+        holder: java.util.concurrent.atomic.AtomicReference<Int?>,
+        incoming: Int?
+    ) {
+        if (incoming == null) return
+        val existing = holder.get()
+        val incomingPriority = when (incoming) {
+            404 -> 4
+            429 -> 3
+            401, 403 -> 2
+            else -> 1
+        }
+        val existingPriority = when (existing) {
+            404 -> 4
+            429 -> 3
+            401, 403 -> 2
+            null -> 0
+            else -> 1
+        }
+        if (incomingPriority > existingPriority) {
+            holder.set(incoming)
+        }
+    }
+
+    private fun handleAllCandidatesFailed(genId: Long, code: Int?, cleanKey: String) {
+        if (raceGeneration.get() != genId || userRequestedDisconnect.get()) return
+        if ((code == 401 || code == 403) && cleanKey.isNotEmpty()) {
+            userRequestedDisconnect.set(true)
+            _statusEvents.tryEmit(GatewayEvent.Error(friendlyErrorForCode(code)))
+            return
+        }
+        val customDelay = if (code == 404) ReconnectBackoff.OFFLINE_RETRY_DELAY_MS else null
+        scheduleReconnect(genId = genId, reasonCode = code, customDelayMs = customDelay)
+    }
+
+    private fun scheduleReconnect(
+        genId: Long,
+        reasonCode: Int?,
+        customDelayMs: Long? = null
+    ) {
+        if (raceGeneration.get() != genId || userRequestedDisconnect.get()) return
+        val user = desiredUsername
+        if (user.isBlank()) return
+
+        val attempt = reconnectAttempt.incrementAndGet()
+        val delayMs = customDelayMs ?: ReconnectBackoff.nextDelayMs(attempt)
+        val seconds = ((delayMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+        val message = when (reasonCode) {
+            404 -> "الحساب غير مباشر حالياً — يُعاد الفحص تلقائياً كل ${seconds}ث"
+            429 -> "الخوادم مزدحمة الآن — يُعاد الربط تلقائياً بعد ${seconds}ث"
+            else -> "انقطع الاتصال مؤقتاً — إعادة الربط تلقائياً بعد ${seconds}ث"
+        }
+
+        _statusEvents.tryEmit(
+            GatewayEvent.Reconnecting(
+                attempt = attempt,
+                nextRetrySeconds = seconds,
+                message = message
+            )
+        )
+
+        reconnectJob?.cancel()
+        reconnectJob = reconnectScope.launch {
+            delay(delayMs)
+            if (raceGeneration.get() == genId && !userRequestedDisconnect.get()) {
+                openRelayRace(
+                    cleanUser = desiredUsername,
+                    wssBridgeUrl = desiredWssBridgeUrl,
+                    apiKey = desiredApiKey,
+                    isReconnect = true
+                )
+            }
         }
     }
 
@@ -360,7 +512,9 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
         scope: CoroutineScope,
         burstMode: Boolean
     ) {
-        disconnect()
+        userRequestedDisconnect.set(true)
+        desiredUsername = ""
+        stopActiveResources()
         val cleanUser = ArabicNormalizer.sanitizeTikTokUsername(username).ifBlank { "taraqqub_demo" }
         _statusEvents.tryEmit(GatewayEvent.ConnectedSimulation(cleanUser))
 
@@ -432,8 +586,12 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
         )
     }
 
-    override fun disconnect() {
+    private fun stopActiveResources() {
         raceGeneration.incrementAndGet()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        stableResetJob?.cancel()
+        stableResetJob = null
         simulationJob?.cancel()
         simulationJob = null
         for (socket in racingSockets) {
@@ -443,6 +601,15 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
         val ws = activeWebSocket
         activeWebSocket = null
         ws?.close(1000, "User disconnected")
+    }
+
+    override fun disconnect() {
+        userRequestedDisconnect.set(true)
+        desiredUsername = ""
+        desiredWssBridgeUrl = ""
+        desiredApiKey = ""
+        reconnectAttempt.set(0)
+        stopActiveResources()
         _statusEvents.tryEmit(GatewayEvent.Disconnected)
     }
 

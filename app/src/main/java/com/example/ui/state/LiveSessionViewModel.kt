@@ -58,8 +58,73 @@ data class LiveBoardState(
     val isSavingRound: Boolean = false,
     val isDeletingAccountData: Boolean = false,
     val activeRelayLabel: String = "",
-    val activeRelayLatencyMs: Long = 0L
+    val activeRelayLatencyMs: Long = 0L,
+    val isReconnecting: Boolean = false,
+    val reconnectAttempt: Int = 0
 )
+
+/**
+ * Pure state reducer for TikTok Live gateway events.
+ * Guarantees transient reconnects/drops never wipe winners or prematurely close the active round.
+ */
+internal fun applyGatewayEvent(
+    state: LiveBoardState,
+    event: GatewayEvent,
+    userInitiatedDisconnect: Boolean
+): LiveBoardState = when (event) {
+    GatewayEvent.Connecting -> state.copy(
+        connectionStatus = LiveConnectionStatus.CONNECTING,
+        connectionError = null,
+        isReconnecting = false,
+        reconnectAttempt = 0
+    )
+    is GatewayEvent.Reconnecting -> state.copy(
+        connectionStatus = LiveConnectionStatus.CONNECTING,
+        connectionError = event.message,
+        isReconnecting = true,
+        reconnectAttempt = event.attempt,
+        commentsPerSecond = 0
+    )
+    is GatewayEvent.ConnectedLive -> state.copy(
+        connectionStatus = LiveConnectionStatus.CONNECTED_LIVE,
+        connectedUsername = event.username,
+        currentMode = RoundMode.LIVE,
+        simulationBurstMode = false,
+        connectionError = null,
+        activeRelayLabel = event.relayLabel,
+        activeRelayLatencyMs = event.latencyMs,
+        isReconnecting = false,
+        reconnectAttempt = 0
+    )
+    is GatewayEvent.ConnectedSimulation -> state.copy(
+        connectionStatus = LiveConnectionStatus.CONNECTED_SIMULATION,
+        connectedUsername = event.username,
+        currentMode = RoundMode.SIMULATION,
+        connectionError = null,
+        activeRelayLabel = "تجربة محلية",
+        activeRelayLatencyMs = 0L,
+        isReconnecting = false,
+        reconnectAttempt = 0
+    )
+    GatewayEvent.Disconnected -> state.copy(
+        connectionStatus = LiveConnectionStatus.DISCONNECTED,
+        roundRunning = if (userInitiatedDisconnect) false else state.roundRunning,
+        commentsPerSecond = 0,
+        activeRelayLabel = "",
+        activeRelayLatencyMs = 0L,
+        isReconnecting = false,
+        reconnectAttempt = 0
+    )
+    is GatewayEvent.Error -> state.copy(
+        connectionStatus = LiveConnectionStatus.ERROR,
+        connectionError = event.message,
+        commentsPerSecond = 0,
+        activeRelayLabel = "",
+        activeRelayLatencyMs = 0L,
+        isReconnecting = false,
+        reconnectAttempt = 0
+    )
+}
 
 class LiveSessionViewModel(
     private val userId: String,
@@ -109,6 +174,9 @@ class LiveSessionViewModel(
     private val consumerErrorHandler = CoroutineExceptionHandler { _, _ ->
         _messages.tryEmit("حدث خطأ غير متوقع أثناء معالجة التعليقات — تم الحفاظ على الجلسة")
     }
+
+    @Volatile
+    private var userRequestedDisconnect: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -173,7 +241,9 @@ class LiveSessionViewModel(
                     null
                 }
 
-                pendingProcessed++
+                if (stateSnapshot.roundRunning) {
+                    pendingProcessed++
+                }
                 pendingUser = comment.displayName.ifBlank { comment.uniqueUsername }
                 val isSpoilerHidden = stateSnapshot.answerVisibility == AnswerVisibilityState.MASKED
                 pendingPreview = if (winner != null && isSpoilerHidden) {
@@ -219,44 +289,11 @@ class LiveSessionViewModel(
         viewModelScope.launch {
             liveGateway.statusEvents.collect { event ->
                 _liveState.update { state ->
-                    when (event) {
-                        GatewayEvent.Connecting -> state.copy(
-                            connectionStatus = LiveConnectionStatus.CONNECTING,
-                            connectionError = null
-                        )
-                        is GatewayEvent.ConnectedLive -> state.copy(
-                            connectionStatus = LiveConnectionStatus.CONNECTED_LIVE,
-                            connectedUsername = event.username,
-                            currentMode = RoundMode.LIVE,
-                            simulationBurstMode = false,
-                            connectionError = null,
-                            activeRelayLabel = event.relayLabel,
-                            activeRelayLatencyMs = event.latencyMs
-                        )
-                        is GatewayEvent.ConnectedSimulation -> state.copy(
-                            connectionStatus = LiveConnectionStatus.CONNECTED_SIMULATION,
-                            connectedUsername = event.username,
-                            currentMode = RoundMode.SIMULATION,
-                            connectionError = null,
-                            activeRelayLabel = "تجربة محلية",
-                            activeRelayLatencyMs = 0L
-                        )
-                        GatewayEvent.Disconnected -> state.copy(
-                            connectionStatus = LiveConnectionStatus.DISCONNECTED,
-                            roundRunning = false,
-                            commentsPerSecond = 0,
-                            activeRelayLabel = "",
-                            activeRelayLatencyMs = 0L
-                        )
-                        is GatewayEvent.Error -> state.copy(
-                            connectionStatus = LiveConnectionStatus.ERROR,
-                            connectionError = event.message,
-                            roundRunning = false,
-                            commentsPerSecond = 0,
-                            activeRelayLabel = "",
-                            activeRelayLatencyMs = 0L
-                        )
-                    }
+                    applyGatewayEvent(
+                        state = state,
+                        event = event,
+                        userInitiatedDisconnect = userRequestedDisconnect
+                    )
                 }
             }
         }
@@ -288,7 +325,8 @@ class LiveSessionViewModel(
         }
         val profile = currentProfile()
         val apiKey = securePrefs.getBridgeApiKey()
-        _liveState.update { it.copy(connectedUsername = cleanUser, connectionError = null) }
+        userRequestedDisconnect = false
+        _liveState.update { it.copy(connectedUsername = cleanUser, connectionError = null, isReconnecting = false) }
         liveGateway.connectLive(cleanUser, profile.wssBridgeUrl, apiKey)
         viewModelScope.launch {
             repository.updateProfileSettings(mapOf("tiktokUsername" to cleanUser))
@@ -296,13 +334,15 @@ class LiveSessionViewModel(
     }
 
     fun startSimulationStream(usernameInput: String, burstMode: Boolean = false) {
+        userRequestedDisconnect = false
         val cleanUser = ArabicNormalizer.sanitizeTikTokUsername(usernameInput)
             .ifBlank { currentProfile().tiktokUsername.ifBlank { "taraqqub_live" } }
         _liveState.update {
             it.copy(
                 connectedUsername = cleanUser,
                 simulationBurstMode = burstMode,
-                connectionError = null
+                connectionError = null,
+                isReconnecting = false
             )
         }
         liveGateway.startSimulation(
@@ -315,8 +355,16 @@ class LiveSessionViewModel(
     }
 
     fun disconnectStream() {
+        userRequestedDisconnect = true
         liveGateway.disconnect()
-        _liveState.update { it.copy(roundRunning = false, commentsPerSecond = 0) }
+        _liveState.update {
+            it.copy(
+                roundRunning = false,
+                commentsPerSecond = 0,
+                isReconnecting = false,
+                reconnectAttempt = 0
+            )
+        }
     }
 
     fun startOrResumeRound() {
@@ -620,6 +668,7 @@ class LiveSessionViewModel(
 
     fun deleteAllUserDataAndSignOut(onReadyToSignOut: () -> Unit) {
         if (_liveState.value.isDeletingAccountData) return
+        userRequestedDisconnect = true
         _liveState.update { it.copy(isDeletingAccountData = true) }
         liveGateway.disconnect()
         viewModelScope.launch {
@@ -636,6 +685,7 @@ class LiveSessionViewModel(
     }
 
     fun teardownBeforeSignOut() {
+        userRequestedDisconnect = true
         liveGateway.disconnect()
         matchEngine.clearRound()
         securePrefs.clearAll()
@@ -644,6 +694,7 @@ class LiveSessionViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        userRequestedDisconnect = true
         liveGateway.disconnect()
     }
 
