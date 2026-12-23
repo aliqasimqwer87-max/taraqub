@@ -76,7 +76,11 @@ import com.example.data.firestore.TaraqqubRepository
 import com.example.data.model.RoundHistory
 import com.example.data.model.RoundMode
 import com.example.data.model.UserProfile
+import com.example.domain.FastestAnswerStat
+import com.example.domain.RoundAnalytics
+import com.example.domain.TopAnswererStat
 import com.example.ui.components.DeveloperAttributionFooter
+import com.example.ui.components.RankNumberBadge
 import com.example.ui.components.TaraqqubTactileButton
 import com.example.ui.components.formatDeltaSeconds
 import com.example.ui.theme.AlabasterCanvas
@@ -121,6 +125,8 @@ fun HistoryScreen(
             createdMs >= cutoff
         }
     }
+    val analytics = remember(visibleRounds) { RoundAnalytics.compute(visibleRounds, limit = 5) }
+    var showAnalytics by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -138,7 +144,74 @@ fun HistoryScreen(
             )
         }
 
-        if (visibleRounds.isEmpty()) {
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = SurfaceIvory,
+                border = BorderStroke(1.dp, SandBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val tabs = listOf(false to "السجل", true to "التحليلات")
+                    tabs.forEach { (isAnalyticsTab, label) ->
+                        val selected = showAnalytics == isAnalyticsTab
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(
+                                    if (selected) PalmEmerald else Color.Transparent,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable { showAnalytics = isAnalyticsTab }
+                                .padding(vertical = 11.dp)
+                                .testTag(if (isAnalyticsTab) "history_tab_analytics" else "history_tab_list"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) OnEmerald else UmberSecondary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showAnalytics) {
+            if (analytics.isEmpty) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = SurfaceIvory,
+                        border = BorderStroke(1.dp, SandBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = CamelGold, modifier = Modifier.size(36.dp))
+                            Text("لا توجد بيانات بعد", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
+                        }
+                    }
+                }
+            } else {
+                item {
+                    TopAnswerersCard(stats = analytics.topAnswerers)
+                }
+                item {
+                    FastestAnswersCard(stats = analytics.fastestAnswers)
+                }
+            }
+        } else if (visibleRounds.isEmpty()) {
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -254,6 +327,150 @@ fun HistoryScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopAnswerersCard(stats: List<TopAnswererStat>) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("analytics_top_answerers_card"),
+        shape = RoundedCornerShape(22.dp),
+        color = SurfaceIvory,
+        border = BorderStroke(1.dp, SandBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(CamelGoldSoft, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = CamelGoldDeep, modifier = Modifier.size(18.dp))
+                }
+                Text("أكثر 5 إجابةً", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
+            }
+
+            HorizontalDivider(color = DividerSand)
+
+            stats.forEachIndexed { idx, stat ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    RankNumberBadge(rank = stat.rank, size = 28.dp)
+                    Text(
+                        text = "@${stat.username}",
+                        style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr),
+                        color = EspressoInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (stat.rank == 1) CamelGoldSoft else PalmEmeraldSoft
+                    ) {
+                        Text(
+                            text = "${stat.correctCount} إجابة",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (stat.rank == 1) CamelGoldDeep else PalmEmerald,
+                            fontFamily = ReadexProFont,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (idx < stats.lastIndex) {
+                    HorizontalDivider(color = DividerSand.copy(alpha = 0.65f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FastestAnswersCard(stats: List<FastestAnswerStat>) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("analytics_fastest_card"),
+        shape = RoundedCornerShape(22.dp),
+        color = SurfaceIvory,
+        border = BorderStroke(1.dp, SandBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(PalmEmeraldSoft, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Speed, contentDescription = null, tint = PalmEmerald, modifier = Modifier.size(18.dp))
+                }
+                Text("أسرع 5", style = MaterialTheme.typography.titleLarge, color = EspressoInk)
+            }
+
+            HorizontalDivider(color = DividerSand)
+
+            stats.forEachIndexed { idx, stat ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    RankNumberBadge(rank = stat.rank, size = 28.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "@${stat.username}",
+                            style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr),
+                            color = EspressoInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stat.questionLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SandstoneMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (stat.rank == 1) CamelGoldSoft else PalmEmeraldSoft
+                    ) {
+                        Text(
+                            text = formatDeltaSeconds(stat.deltaMs),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (stat.rank == 1) CamelGoldDeep else PalmEmerald,
+                            fontFamily = ReadexProFont,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (idx < stats.lastIndex) {
+                    HorizontalDivider(color = DividerSand.copy(alpha = 0.65f))
                 }
             }
         }
