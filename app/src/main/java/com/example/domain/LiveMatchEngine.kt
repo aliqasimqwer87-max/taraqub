@@ -4,14 +4,46 @@ import com.example.data.model.LiveComment
 import com.example.data.model.MatchedWinner
 
 /**
- * Pure, single-consumer high-throughput matcher engineered for live comment storms.
- * Uses O(1) exact HashSet lookup + zero-allocation word-boundary scanning with memory caps.
+ * Immutable atomic snapshot of the engine's current round state.
+ */
+data class MatchSnapshot(
+    val generation: Long,
+    val itemId: String?,
+    val hasActiveTargets: Boolean,
+    val winners: List<MatchedWinner>,
+    val processedCommentsCount: Int
+)
+
+/**
+ * Atomic result produced when evaluating a single comment.
+ * Carries the round generation and active itemId so stale async flushes
+ * can never bleed into a newer question or overwrite a reset round.
+ */
+data class ProcessCommentResult(
+    val generation: Long,
+    val itemId: String?,
+    val matchedWinner: MatchedWinner?,
+    val winnersSnapshot: List<MatchedWinner>?,
+    val processedCommentsCount: Int
+)
+
+/**
+ * Thread-safe high-throughput matcher engineered for live comment storms.
+ *
+ * All reads and mutations of round targets, seenUsers, winners, counters,
+ * active itemId, and roundGeneration are guarded by a single private monitor lock
+ * so control commands (Main thread) and comment evaluation (Dispatchers.Default)
+ * can never observe partial state, drop commands, duplicate winners, or crash.
  */
 class LiveMatchEngine(
     private val maxTrackedUsers: Int = DEFAULT_MAX_TRACKED_USERS,
     private val maxWinnersPerRound: Int = DEFAULT_MAX_WINNERS_PER_ROUND
 ) {
 
+    private val lock = Any()
+
+    private var roundGeneration: Long = 0L
+    private var activeItemId: String? = null
     private var roundStartNano: Long = 0L
     private var firstWinnerNano: Long? = null
     private var activeRawAnswers: List<String> = emptyList()
@@ -27,7 +59,21 @@ class LiveMatchEngine(
         rawAnswers: List<String>,
         smartArabicMatch: Boolean,
         startNano: Long = System.nanoTime()
-    ) {
+    ): Long = startRound(
+        itemId = null,
+        rawAnswers = rawAnswers,
+        smartArabicMatch = smartArabicMatch,
+        startNano = startNano
+    )
+
+    fun startRound(
+        itemId: String?,
+        rawAnswers: List<String>,
+        smartArabicMatch: Boolean,
+        startNano: Long = System.nanoTime()
+    ): Long = synchronized(lock) {
+        roundGeneration++
+        activeItemId = itemId
         roundStartNano = startNano
         firstWinnerNano = null
         smartArabic = smartArabicMatch
@@ -45,9 +91,12 @@ class LiveMatchEngine(
         seenUsers.clear()
         winners.clear()
         totalCommentsProcessed = 0
+        roundGeneration
     }
 
-    fun clearRound() {
+    fun clearRound(): Long = synchronized(lock) {
+        roundGeneration++
+        activeItemId = null
         activeRawAnswers = emptyList()
         activeNormalizedTargets = emptyList()
         exactTargetMap.clear()
@@ -55,28 +104,97 @@ class LiveMatchEngine(
         winners.clear()
         firstWinnerNano = null
         totalCommentsProcessed = 0
+        roundGeneration
     }
 
-    fun hasActiveTargets(): Boolean = activeNormalizedTargets.isNotEmpty()
+    fun hasActiveTargets(): Boolean = synchronized(lock) {
+        activeNormalizedTargets.isNotEmpty()
+    }
 
-    fun getCurrentWinners(): List<MatchedWinner> = winners.toList()
+    fun hasActiveRoundFor(itemId: String?): Boolean = synchronized(lock) {
+        itemId != null && activeItemId == itemId && activeNormalizedTargets.isNotEmpty()
+    }
 
-    fun getTotalCommentsProcessed(): Int = totalCommentsProcessed
+    fun getCurrentGeneration(): Long = synchronized(lock) {
+        roundGeneration
+    }
+
+    fun getActiveItemId(): String? = synchronized(lock) {
+        activeItemId
+    }
+
+    fun getCurrentWinners(): List<MatchedWinner> = synchronized(lock) {
+        winners.toList()
+    }
+
+    fun getTotalCommentsProcessed(): Int = synchronized(lock) {
+        totalCommentsProcessed
+    }
+
+    fun getSnapshot(): MatchSnapshot = synchronized(lock) {
+        MatchSnapshot(
+            generation = roundGeneration,
+            itemId = activeItemId,
+            hasActiveTargets = activeNormalizedTargets.isNotEmpty(),
+            winners = winners.toList(),
+            processedCommentsCount = totalCommentsProcessed
+        )
+    }
 
     /**
-     * Evaluates a single comment in arrival order.
+     * Evaluates a single comment in deterministic lock-acquisition order.
      * Returns the newly recorded [MatchedWinner] if matched and unique for this round.
      */
-    fun processComment(comment: LiveComment): MatchedWinner? {
-        if (activeNormalizedTargets.isEmpty()) return null
+    fun processComment(comment: LiveComment): MatchedWinner? =
+        processCommentWithSnapshot(comment).matchedWinner
+
+    /**
+     * Atomically evaluates a comment and returns the authoritative round generation,
+     * itemId, processed counter, and (only when a new winner matches) an immutable winners snapshot.
+     */
+    fun processCommentWithSnapshot(comment: LiveComment): ProcessCommentResult = synchronized(lock) {
+        if (activeNormalizedTargets.isEmpty()) {
+            return ProcessCommentResult(
+                generation = roundGeneration,
+                itemId = activeItemId,
+                matchedWinner = null,
+                winnersSnapshot = null,
+                processedCommentsCount = totalCommentsProcessed
+            )
+        }
+
         totalCommentsProcessed++
-        if (winners.size >= maxWinnersPerRound) return null
+        if (winners.size >= maxWinnersPerRound) {
+            return ProcessCommentResult(
+                generation = roundGeneration,
+                itemId = activeItemId,
+                matchedWinner = null,
+                winnersSnapshot = null,
+                processedCommentsCount = totalCommentsProcessed
+            )
+        }
 
         val userKey = comment.uniqueUsername.ifBlank { comment.userId }.lowercase()
-        if (userKey.isBlank() || seenUsers.contains(userKey)) return null
+        if (userKey.isBlank() || seenUsers.contains(userKey)) {
+            return ProcessCommentResult(
+                generation = roundGeneration,
+                itemId = activeItemId,
+                matchedWinner = null,
+                winnersSnapshot = null,
+                processedCommentsCount = totalCommentsProcessed
+            )
+        }
 
         val normalizedComment = ArabicNormalizer.normalize(comment.text, smartArabic)
-        if (normalizedComment.isEmpty()) return null
+        if (normalizedComment.isEmpty()) {
+            return ProcessCommentResult(
+                generation = roundGeneration,
+                itemId = activeItemId,
+                matchedWinner = null,
+                winnersSnapshot = null,
+                processedCommentsCount = totalCommentsProcessed
+            )
+        }
 
         // O(1) exact match fast-path (covers ~85% of fast competitive answers)
         var matchedRaw: String? = exactTargetMap[normalizedComment]
@@ -92,7 +210,15 @@ class LiveMatchEngine(
             }
         }
 
-        if (matchedRaw == null) return null
+        if (matchedRaw == null) {
+            return ProcessCommentResult(
+                generation = roundGeneration,
+                itemId = activeItemId,
+                matchedWinner = null,
+                winnersSnapshot = null,
+                processedCommentsCount = totalCommentsProcessed
+            )
+        }
 
         if (seenUsers.size < maxTrackedUsers) {
             seenUsers.add(userKey)
@@ -120,7 +246,13 @@ class LiveMatchEngine(
             deltaFromFirstMs = deltaFromFirstMs
         )
         winners.add(winner)
-        return winner
+        ProcessCommentResult(
+            generation = roundGeneration,
+            itemId = activeItemId,
+            matchedWinner = winner,
+            winnersSnapshot = winners.toList(),
+            processedCommentsCount = totalCommentsProcessed
+        )
     }
 
     private fun containsWholePhrase(haystack: String, needle: String): Boolean {

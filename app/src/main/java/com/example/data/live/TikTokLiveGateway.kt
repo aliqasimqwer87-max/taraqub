@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.ConnectionSpec
@@ -21,6 +22,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,6 +48,7 @@ interface TikTokLiveGateway {
         burstMode: Boolean = false
     )
     fun disconnect()
+    fun release() { disconnect() }
 }
 
 sealed interface GatewayEvent {
@@ -82,16 +85,49 @@ object ReconnectBackoff {
 }
 
 /**
- * Pure Kotlin helper for building a deduplicated, TLS-only (wss://) relay candidate list.
+ * Pure request specification for a single WebSocket relay candidate.
+ * Guarantees API keys are never embedded in URL query strings and never sent to built-in relays.
+ */
+data class RelayRequestSpec(
+    val url: String,
+    val headers: Map<String, String>,
+    val isBuiltIn: Boolean,
+    val keyAttached: Boolean,
+    val relayLabel: String
+)
+
+/**
+ * Pure Kotlin helper for building a deduplicated, TLS-only (wss://) relay candidate list
+ * and safely scoping optional custom API keys to the primary custom relay host via headers only.
  */
 object TikTokRelayPool {
     const val EULER_PRIMARY_WSS = "wss://ws.eulerstream.com"
     const val TIKTOOL_SECONDARY_WSS = "wss://api.tik.tools/ws"
 
+    private val BUILT_IN_HOSTS: Set<String> = setOf(
+        "eulerstream.com",
+        "tik.tools"
+    )
+
     val DEFAULT_BUILT_IN_RELAYS: List<String> = listOf(
         EULER_PRIMARY_WSS,
         TIKTOOL_SECONDARY_WSS
     )
+
+    fun extractHost(url: String): String? = runCatching {
+        URI(url.trim()).host?.lowercase()?.trimEnd('.')
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    fun isBuiltInRelay(url: String): Boolean {
+        val host = extractHost(url)
+        if (host != null) {
+            return BUILT_IN_HOSTS.any { builtIn -> host == builtIn || host.endsWith(".$builtIn") }
+        }
+        val lower = url.trim().lowercase()
+        return DEFAULT_BUILT_IN_RELAYS.any { it.lowercase() == lower } ||
+            lower.contains("eulerstream") ||
+            lower.contains("tik.tools")
+    }
 
     fun buildCandidates(rawCustomRelays: String): List<String> {
         val customValid = rawCustomRelays
@@ -104,7 +140,56 @@ object TikTokRelayPool {
         return (customValid + DEFAULT_BUILT_IN_RELAYS).distinct()
     }
 
+    /**
+     * Builds hardened WebSocket request specifications:
+     * - Never puts the API key inside URL query parameters (prevents proxy/access-log leakage).
+     * - Never attaches the API key to built-in default relays.
+     * - Attaches header-based auth strictly to the primary (first) custom relay host specified by the user.
+     */
+    fun buildRequestSpecs(
+        candidates: List<String>,
+        cleanUsername: String,
+        apiKey: String
+    ): List<RelayRequestSpec> {
+        val encodedUser = URLEncoder.encode(cleanUsername, "UTF-8")
+        val cleanKey = apiKey.trim()
+        val primaryCustomHost = candidates
+            .firstOrNull { !isBuiltInRelay(it) }
+            ?.let { extractHost(it) }
+
+        return candidates.map { baseUrl ->
+            val builtIn = isBuiltInRelay(baseUrl)
+            val host = extractHost(baseUrl)
+            val separator = if (baseUrl.contains("?")) "&" else "?"
+            val finalUrl = "${baseUrl}${separator}uniqueId=$encodedUser"
+
+            val attachKey = !builtIn &&
+                cleanKey.isNotEmpty() &&
+                primaryCustomHost != null &&
+                host == primaryCustomHost
+
+            val headers = if (attachKey) {
+                mapOf(
+                    "Authorization" to "Bearer $cleanKey",
+                    "x-api-key" to cleanKey
+                )
+            } else {
+                emptyMap()
+            }
+
+            RelayRequestSpec(
+                url = finalUrl,
+                headers = headers,
+                isBuiltIn = builtIn,
+                keyAttached = attachKey,
+                relayLabel = friendlyLabelFor(baseUrl)
+            )
+        }
+    }
+
     fun friendlyLabelFor(url: String): String = when {
+        extractHost(url)?.let { it == "eulerstream.com" || it.endsWith(".eulerstream.com") } == true -> "خادم سريع 1"
+        extractHost(url)?.let { it == "tik.tools" || it.endsWith(".tik.tools") } == true -> "خادم سريع 2"
         url.contains("eulerstream", ignoreCase = true) -> "خادم سريع 1"
         url.contains("tik.tools", ignoreCase = true) -> "خادم سريع 2"
         else -> "خادم مخصّص"
@@ -253,9 +338,11 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
     @Volatile
     private var desiredApiKey: String = ""
 
+    private val raceLock = Any()
+
     @Volatile
     private var activeWebSocket: WebSocket? = null
-    private val racingSockets = java.util.concurrent.CopyOnWriteArrayList<WebSocket>()
+    private val racingSockets = mutableListOf<WebSocket>()
     private var simulationJob: Job? = null
     private var reconnectJob: Job? = null
     private var stableResetJob: Job? = null
@@ -292,48 +379,33 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
     ) {
         if (userRequestedDisconnect.get()) return
         val candidates = TikTokRelayPool.buildCandidates(wssBridgeUrl)
+        val specs = TikTokRelayPool.buildRequestSpecs(candidates, cleanUser, apiKey)
         val genId = raceGeneration.incrementAndGet()
         val winnerChosen = AtomicBoolean(false)
         val failedCount = AtomicInteger(0)
         val highestPriorityCode = java.util.concurrent.atomic.AtomicReference<Int?>(null)
-        val encodedUser = URLEncoder.encode(cleanUser, "UTF-8")
-        val cleanKey = apiKey.trim()
+        val keyRejectedByCustom = AtomicBoolean(false)
         val startNano = System.nanoTime()
 
         if (!isReconnect) {
             _statusEvents.tryEmit(GatewayEvent.Connecting)
         }
 
-        for (baseUrl in candidates) {
-            val isBuiltIn = baseUrl in TikTokRelayPool.DEFAULT_BUILT_IN_RELAYS
-            val separator = if (baseUrl.contains("?")) "&" else "?"
-            val finalUrl = buildString {
-                append(baseUrl)
-                append(separator)
-                append("uniqueId=")
-                append(encodedUser)
-                if (cleanKey.isNotEmpty()) {
-                    append("&apiKey=")
-                    append(URLEncoder.encode(cleanKey, "UTF-8"))
-                }
-            }
-
+        for (spec in specs) {
             val requestBuilder = try {
-                Request.Builder().url(finalUrl)
+                Request.Builder().url(spec.url)
             } catch (_: IllegalArgumentException) {
-                if (failedCount.incrementAndGet() >= candidates.size && !winnerChosen.get()) {
-                    handleAllCandidatesFailed(genId, highestPriorityCode.get(), cleanKey)
+                if (failedCount.incrementAndGet() >= specs.size && !winnerChosen.get()) {
+                    handleAllCandidatesFailed(genId, highestPriorityCode.get(), keyRejectedByCustom.get())
                 }
                 continue
             }
 
-            if (!isBuiltIn && cleanKey.isNotEmpty()) {
-                requestBuilder.addHeader("Authorization", "Bearer $cleanKey")
-                requestBuilder.addHeader("x-api-key", cleanKey)
+            for ((headerName, headerValue) in spec.headers) {
+                requestBuilder.addHeader(headerName, headerValue)
             }
 
-            lateinit var candidateSocket: WebSocket
-            candidateSocket = okHttpClient.newWebSocket(
+            val socket = okHttpClient.newWebSocket(
                 requestBuilder.build(),
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -342,15 +414,24 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                             return
                         }
                         if (winnerChosen.compareAndSet(false, true)) {
-                            activeWebSocket = webSocket
-                            val latencyMs = ((System.nanoTime() - startNano) / 1_000_000L).coerceAtLeast(1L)
-                            // Immediately cancel slower competing relays
-                            for (other in racingSockets) {
-                                if (other !== webSocket) {
-                                    other.cancel()
+                            val toCancel = synchronized(raceLock) {
+                                if (raceGeneration.get() != genId || userRequestedDisconnect.get()) {
+                                    listOf(webSocket)
+                                } else {
+                                    activeWebSocket = webSocket
+                                    val losers = racingSockets.filter { it !== webSocket }
+                                    racingSockets.clear()
+                                    losers
                                 }
                             }
-                            racingSockets.clear()
+                            if (toCancel.contains(webSocket)) {
+                                webSocket.cancel()
+                                return
+                            }
+                            val latencyMs = ((System.nanoTime() - startNano) / 1_000_000L).coerceAtLeast(1L)
+                            for (other in toCancel) {
+                                other.cancel()
+                            }
                             stableResetJob?.cancel()
                             stableResetJob = reconnectScope.launch {
                                 delay(ReconnectBackoff.STABLE_CONNECTION_RESET_MS)
@@ -361,9 +442,9 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                             _statusEvents.tryEmit(
                                 GatewayEvent.ConnectedLive(
                                     username = cleanUser,
-                                    usingCustomRelay = !isBuiltIn,
+                                    usingCustomRelay = !spec.isBuiltIn,
                                     latencyMs = latencyMs,
-                                    relayLabel = TikTokRelayPool.friendlyLabelFor(baseUrl)
+                                    relayLabel = spec.relayLabel
                                 )
                             )
                         } else {
@@ -384,13 +465,20 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
 
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         if (raceGeneration.get() != genId || userRequestedDisconnect.get()) return
-                        racingSockets.remove(webSocket)
+                        val wasActive = synchronized(raceLock) {
+                            racingSockets.remove(webSocket)
+                            if (activeWebSocket === webSocket) {
+                                activeWebSocket = null
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         val code = response?.code
 
-                        if (activeWebSocket === webSocket) {
-                            activeWebSocket = null
+                        if (wasActive) {
                             stableResetJob?.cancel()
-                            if ((code == 401 || code == 403) && cleanKey.isNotEmpty()) {
+                            if ((code == 401 || code == 403) && spec.keyAttached) {
                                 userRequestedDisconnect.set(true)
                                 _statusEvents.tryEmit(GatewayEvent.Error(friendlyErrorForCode(code)))
                                 return
@@ -399,17 +487,28 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                             return
                         }
 
+                        if ((code == 401 || code == 403) && spec.keyAttached) {
+                            keyRejectedByCustom.set(true)
+                        }
                         if (!winnerChosen.get()) {
                             updatePriorityCode(highestPriorityCode, code)
-                            if (failedCount.incrementAndGet() >= candidates.size) {
-                                handleAllCandidatesFailed(genId, highestPriorityCode.get(), cleanKey)
+                            if (failedCount.incrementAndGet() >= specs.size) {
+                                handleAllCandidatesFailed(genId, highestPriorityCode.get(), keyRejectedByCustom.get())
                             }
                         }
                     }
 
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                        if (raceGeneration.get() != genId || activeWebSocket !== webSocket) return
-                        activeWebSocket = null
+                        val wasActive = synchronized(raceLock) {
+                            racingSockets.remove(webSocket)
+                            if (raceGeneration.get() == genId && activeWebSocket === webSocket) {
+                                activeWebSocket = null
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (!wasActive) return
                         stableResetJob?.cancel()
                         if (userRequestedDisconnect.get()) {
                             _statusEvents.tryEmit(GatewayEvent.Disconnected)
@@ -420,7 +519,19 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
                     }
                 }
             )
-            racingSockets.add(candidateSocket)
+
+            // Register atomically: if another relay already won or race was cancelled, cancel immediately
+            val shouldCancelNow = synchronized(raceLock) {
+                if (raceGeneration.get() != genId || userRequestedDisconnect.get() || winnerChosen.get()) {
+                    true
+                } else {
+                    racingSockets.add(socket)
+                    false
+                }
+            }
+            if (shouldCancelNow) {
+                socket.cancel()
+            }
         }
     }
 
@@ -448,9 +559,9 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
         }
     }
 
-    private fun handleAllCandidatesFailed(genId: Long, code: Int?, cleanKey: String) {
+    private fun handleAllCandidatesFailed(genId: Long, code: Int?, keyRejectedByCustom: Boolean) {
         if (raceGeneration.get() != genId || userRequestedDisconnect.get()) return
-        if ((code == 401 || code == 403) && cleanKey.isNotEmpty()) {
+        if ((code == 401 || code == 403) && keyRejectedByCustom) {
             userRequestedDisconnect.set(true)
             _statusEvents.tryEmit(GatewayEvent.Error(friendlyErrorForCode(code)))
             return
@@ -594,13 +705,17 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
         stableResetJob = null
         simulationJob?.cancel()
         simulationJob = null
-        for (socket in racingSockets) {
+        val (socketsToCancel, wsToClose) = synchronized(raceLock) {
+            val copy = racingSockets.toList()
+            racingSockets.clear()
+            val active = activeWebSocket
+            activeWebSocket = null
+            copy to active
+        }
+        for (socket in socketsToCancel) {
             socket.cancel()
         }
-        racingSockets.clear()
-        val ws = activeWebSocket
-        activeWebSocket = null
-        ws?.close(1000, "User disconnected")
+        wsToClose?.close(1000, "User disconnected")
     }
 
     override fun disconnect() {
@@ -611,6 +726,11 @@ class DefaultTikTokLiveGateway : TikTokLiveGateway {
         reconnectAttempt.set(0)
         stopActiveResources()
         _statusEvents.tryEmit(GatewayEvent.Disconnected)
+    }
+
+    override fun release() {
+        disconnect()
+        reconnectScope.cancel()
     }
 
     private data class SimViewer(val handle: String, val name: String)
