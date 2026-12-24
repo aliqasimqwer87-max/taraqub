@@ -418,4 +418,80 @@ class TaraqqubRepositoryEmulatorTest {
         assertEquals(listOf("أمان"), migrated.get("answers"))
         assertTrue(!migrated.getString("itemInstanceId").isNullOrBlank())
     }
+
+    @Test
+    fun repository_saveCompletedRound_isIdempotentForSameRoundId() = runBlocking {
+        val deterministicRoundId = "rnd_slot_0_inst_abc123_1"
+        val prompt101 = "س".repeat(101)
+        val first = repository.saveCompletedRound(
+            promptLabel = prompt101,
+            revealedAnswer = "بغداد",
+            tiktokUsername = "taraqqub_host",
+            totalParticipants = 12,
+            winners = emptyList(),
+            mode = com.example.data.model.RoundMode.SIMULATION,
+            roundId = deterministicRoundId
+        )
+        assertTrue("First idempotent save must succeed: $first", first.isSuccess)
+
+        // Retry with the exact same roundId MUST succeed without duplicating the round record
+        val retry = repository.saveCompletedRound(
+            promptLabel = prompt101,
+            revealedAnswer = "بغداد",
+            tiktokUsername = "taraqqub_host",
+            totalParticipants = 12,
+            winners = emptyList(),
+            mode = com.example.data.model.RoundMode.SIMULATION,
+            roundId = deterministicRoundId
+        )
+        assertTrue("Retry idempotent save must succeed: $retry", retry.isSuccess)
+
+        val roundsSnap = db.collection("users").document(uid).collection("rounds").get().await()
+        assertEquals("Deterministic roundId must yield exactly one round document", 1, roundsSnap.size())
+        assertEquals("س".repeat(100), roundsSnap.documents[0].getString("promptLabel"))
+    }
+
+    @Test
+    fun repository_updateQueueItem_staleExpectedInstanceId_protectsPromptAnswersAndStatus() = runBlocking {
+        val promptEmoji = "سؤال " + "👨‍👩‍👧‍👦".repeat(3)
+        repository.addQueueItem(0, promptEmoji, listOf("بغداد"), true).getOrThrow()
+        val oldInstance = db.collection("users").document(uid)
+            .collection("answer_queue").document("slot_0").get().await()
+            .getString("itemInstanceId")!!
+
+        // Matching version edit succeeds and preserves composite ZWJ emoji in promptLabel
+        val validEdit = repository.updateQueueItem(
+            itemId = "slot_0",
+            promptLabel = promptEmoji,
+            answers = listOf("البصرة"),
+            status = QueueItemStatus.ACTIVE,
+            expectedInstanceId = oldInstance
+        )
+        assertTrue("Valid versioned update must succeed: $validEdit", validEdit.isSuccess)
+
+        // Replace slot remotely so itemInstanceId rotates
+        repository.addBulkQueueItems(listOf(listOf("القاهرة")), replaceExisting = true, smartArabic = true).getOrThrow()
+        val newSnap = db.collection("users").document(uid)
+            .collection("answer_queue").document("slot_0").get().await()
+        val newInstance = newSnap.getString("itemInstanceId")!!
+        val newPrompt = newSnap.getString("promptLabel")!!
+        assertNotEquals(oldInstance, newInstance)
+
+        // Stale update attempting to mutate promptLabel, answers, and status MUST fail without touching new question
+        val staleEdit = repository.updateQueueItem(
+            itemId = "slot_0",
+            promptLabel = "عنوان قديم",
+            answers = listOf("قديم"),
+            status = QueueItemStatus.REVEALED,
+            expectedInstanceId = oldInstance
+        )
+        assertTrue("Stale update carrying old instanceId must fail", staleEdit.isFailure)
+
+        val afterSnap = db.collection("users").document(uid)
+            .collection("answer_queue").document("slot_0").get().await()
+        assertEquals(newPrompt, afterSnap.getString("promptLabel"))
+        assertEquals(listOf("القاهرة"), afterSnap.get("answers"))
+        assertEquals("WAITING", afterSnap.getString("status"))
+        assertEquals(newInstance, afterSnap.getString("itemInstanceId"))
+    }
 }

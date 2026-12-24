@@ -14,6 +14,10 @@ object ArabicNormalizer {
     const val MAX_NORMALIZED_ANSWER_CODE_POINTS = 120
     const val MAX_WINNER_USERNAME_CODE_POINTS = 40
     const val MAX_WINNER_COMMENT_CODE_POINTS = 120
+    const val MAX_PROMPT_LABEL_CODE_POINTS = 100
+
+    fun sanitizePromptLabel(raw: String, maxCodePoints: Int = MAX_PROMPT_LABEL_CODE_POINTS): String =
+        sanitizeDisplayText(raw, maxCodePoints)
 
     fun codePointCount(text: String): Int =
         if (text.isEmpty()) 0 else text.codePointCount(0, text.length)
@@ -132,24 +136,80 @@ object ArabicNormalizer {
 
     /**
      * Strips Unicode bidi-override/isolate, newlines (\r/\n), and ASCII control characters from text,
-     * trims leading/trailing whitespace, and enforces [maxLen] in Unicode code points (never UTF-16 units)
-     * so Kotlin and Firestore RE2 rules agree on emoji, surrogate pairs, and ZWJ sequences.
+     * preserves ZWJ (U+200D) ONLY inside valid emoji ZWJ sequences (e.g. family/profession emojis),
+     * strips lone/repeated/non-emoji ZWJ, trims leading/trailing whitespace, and enforces [maxLen]
+     * in Unicode code points (never UTF-16 units) without splitting surrogate pairs.
+     *
+     * Limitation: emoji participation uses standard Unicode emoji blocks rather than a full ICU
+     * grapheme dictionary, so future emoji blocks beyond 0x1FAFF would require updating the range list.
      */
     fun sanitizeDisplayText(raw: String, maxLen: Int = 120): String {
         if (raw.isEmpty() || maxLen <= 0) return ""
-        val sb = StringBuilder(minOf(raw.length, maxLen * 2))
+        val filtered = ArrayList<Int>(minOf(raw.length, maxLen * 2))
         var idx = 0
         while (idx < raw.length) {
             val cp = raw.codePointAt(idx)
-            val charLen = Character.charCount(cp)
-            idx += charLen
-            if (!isInvisibleOrBidiControlCodePoint(cp) && (cp >= ' '.code || cp == ' '.code)) {
+            idx += Character.charCount(cp)
+            if (cp == ZERO_WIDTH_JOINER || (!isInvisibleOrBidiControlCodePoint(cp) && cp >= ' '.code)) {
+                filtered.add(cp)
+            }
+        }
+        val sb = StringBuilder(minOf(filtered.size * 2, maxLen * 2))
+        for (i in filtered.indices) {
+            val cp = filtered[i]
+            if (cp == ZERO_WIDTH_JOINER) {
+                if (isValidEmojiZwjAt(filtered, i)) {
+                    sb.appendCodePoint(cp)
+                }
+            } else {
                 sb.appendCodePoint(cp)
             }
         }
         val trimmed = sb.toString().trim()
-        return takeCodePoints(trimmed, maxLen).trim()
+        val truncated = takeCodePoints(trimmed, maxLen)
+        return stripDanglingEdgeZwj(truncated).trim()
     }
+
+    private fun stripDanglingEdgeZwj(text: String): String {
+        if (text.isEmpty()) return ""
+        var start = 0
+        var end = text.length
+        while (start < end && text.codePointAt(start) == ZERO_WIDTH_JOINER) {
+            start += Character.charCount(ZERO_WIDTH_JOINER)
+        }
+        while (end > start && text.codePointBefore(end) == ZERO_WIDTH_JOINER) {
+            end -= Character.charCount(ZERO_WIDTH_JOINER)
+        }
+        return if (start == 0 && end == text.length) text else text.substring(start, end)
+    }
+
+    private fun isValidEmojiZwjAt(codePoints: List<Int>, index: Int): Boolean {
+        if (index <= 0 || index >= codePoints.lastIndex) return false
+        val prev = codePoints[index - 1]
+        val next = codePoints[index + 1]
+        if (prev == ZERO_WIDTH_JOINER || next == ZERO_WIDTH_JOINER) return false
+        val validBefore = isEmojiBase(prev) ||
+            (isEmojiModifierOrSelector(prev) && index >= 2 && isEmojiBase(codePoints[index - 2])) ||
+            (prev == EMOJI_CANCEL_TAG && index >= 2)
+        return validBefore && isEmojiBase(next)
+    }
+
+    private fun isEmojiBase(cp: Int): Boolean =
+        cp in 0x1F000..0x1FAFF ||
+            cp in 0x2600..0x27BF ||
+            cp in 0x2300..0x23FF ||
+            cp in 0x2B00..0x2BFF ||
+            cp in 0x203C..0x2049 ||
+            cp == 0x2122 || cp == 0x2139 || cp == 0x00A9 || cp == 0x00AE ||
+            cp in 0x25AA..0x25FE ||
+            cp in 0x3030..0x303D ||
+            cp == 0x3297 || cp == 0x3299
+
+    private fun isEmojiModifierOrSelector(cp: Int): Boolean =
+        cp == 0xFE0F || cp == 0x20E3 || cp in 0x1F3FB..0x1F3FF
+
+    private const val ZERO_WIDTH_JOINER = 0x200D
+    private const val EMOJI_CANCEL_TAG = 0xE007F
 
     private fun isArabicDiacriticOrTatweel(c: Char): Boolean {
         val code = c.code

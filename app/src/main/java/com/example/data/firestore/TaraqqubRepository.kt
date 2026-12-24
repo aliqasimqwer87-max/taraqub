@@ -367,7 +367,10 @@ class TaraqqubRepository(
                     }
                     val rawStatus = legacySnap.getString("status")
                     val safeStatus = QueueItemStatus.fromRaw(rawStatus).name
-                    val safePrompt = legacySnap.getString("promptLabel")?.trim()?.take(100) ?: "السؤال ${finalOrder + 1}"
+                    val safePrompt = ArabicNormalizer.sanitizePromptLabel(
+                        legacySnap.getString("promptLabel").orEmpty(),
+                        ArabicNormalizer.MAX_PROMPT_LABEL_CODE_POINTS
+                    ).ifBlank { "السؤال ${finalOrder + 1}" }
 
                     val targetRef = queueCollection(uid).document(QueueSlotAllocator.slotDocId(freeSlot))
                     val payload = mapOf(
@@ -477,7 +480,10 @@ class TaraqqubRepository(
                 val payload = mapOf(
                     "userId" to uid,
                     "orderIndex" to targetOrder.toLong(),
-                    "promptLabel" to promptLabel.trim().take(100),
+                    "promptLabel" to ArabicNormalizer.sanitizePromptLabel(
+                        promptLabel,
+                        ArabicNormalizer.MAX_PROMPT_LABEL_CODE_POINTS
+                    ).ifBlank { "السؤال ${targetOrder + 1}" },
                     "answers" to cleanAnswers,
                     "normalizedAnswers" to normalized,
                     "status" to QueueItemStatus.WAITING.name,
@@ -678,7 +684,12 @@ class TaraqqubRepository(
             val docRef = queueCollection(uid).document(itemId)
             path = docRef.path
             val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
-            if (promptLabel != null) updates["promptLabel"] = promptLabel.trim().take(100)
+            if (promptLabel != null) {
+                updates["promptLabel"] = ArabicNormalizer.sanitizePromptLabel(
+                    promptLabel,
+                    ArabicNormalizer.MAX_PROMPT_LABEL_CODE_POINTS
+                )
+            }
             if (status != null) updates["status"] = status.name
             if (answers != null) {
                 val cleanAnswers = sanitizeAnswersForStorage(answers)
@@ -832,12 +843,20 @@ class TaraqqubRepository(
         tiktokUsername: String,
         totalParticipants: Int,
         winners: List<MatchedWinner>,
-        mode: RoundMode
+        mode: RoundMode,
+        roundId: String? = null
     ): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/rounds"
         return try {
             val uid = requireUserId()
-            val docRef = roundsCollection(uid).document()
+            val safeRoundId = roundId?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+            }
+            val docRef = if (safeRoundId != null) {
+                roundsCollection(uid).document(safeRoundId)
+            } else {
+                roundsCollection(uid).document()
+            }
             path = docRef.path
             val winnerMaps = winners.take(10).map { w ->
                 val safeUsername = ArabicNormalizer.sanitizeDisplayText(
@@ -851,9 +870,13 @@ class TaraqqubRepository(
                     "deltaMs" to w.deltaFromStartMs.coerceIn(0L, 86_400_000L)
                 )
             }
+            val safePrompt = ArabicNormalizer.sanitizePromptLabel(
+                promptLabel,
+                ArabicNormalizer.MAX_PROMPT_LABEL_CODE_POINTS
+            )
             val payload = mapOf(
                 "userId" to uid,
-                "promptLabel" to promptLabel.trim().take(100),
+                "promptLabel" to safePrompt,
                 "revealedAnswer" to "—",
                 "tiktokUsername" to ArabicNormalizer.sanitizeTikTokUsername(tiktokUsername).take(40),
                 "totalParticipants" to totalParticipants.coerceIn(0, 1_000_000).toLong(),
@@ -861,7 +884,19 @@ class TaraqqubRepository(
                 "mode" to mode.name,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            if (safeRoundId != null) {
+                // Idempotent create inside transaction: retries after transient errors or partial status failures
+                // never duplicate a round record and stay compatible with immutable rounds rules.
+                db.runTransaction { tx ->
+                    val existing = tx.get(docRef)
+                    if (!existing.exists()) {
+                        tx.set(docRef, payload)
+                    }
+                    Unit
+                }.await()
+            } else {
+                docRef.set(payload).await()
+            }
             pruneExpiredRounds()
             Result.success(Unit)
         } catch (e: CancellationException) {

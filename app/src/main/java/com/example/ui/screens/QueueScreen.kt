@@ -555,7 +555,12 @@ private fun QueueItemEditorDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = promptLabel,
-                    onValueChange = { promptLabel = it.take(100) },
+                    onValueChange = {
+                        promptLabel = com.example.domain.ArabicNormalizer.takeCodePoints(
+                            it,
+                            com.example.domain.ArabicNormalizer.MAX_PROMPT_LABEL_CODE_POINTS
+                        )
+                    },
                     label = { Text("عنوان السؤال (آمن للعرض)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),

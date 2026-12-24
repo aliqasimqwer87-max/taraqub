@@ -95,18 +95,40 @@ internal fun resolveActiveQuestionByVersion(
     return queue[state.activeQueueIndex.coerceIn(0, queue.lastIndex)]
 }
 
+internal sealed interface RevealOutcome {
+    data object Success : RevealOutcome
+    data object AbortedStaleVersion : RevealOutcome
+    data class Failed(val error: Throwable?) : RevealOutcome
+}
+
+internal suspend fun executeConditionalRevealResult(
+    captured: QuestionVersion,
+    isVersionStillCurrent: () -> Boolean,
+    markRevealed: suspend (QuestionVersion) -> Result<Unit>
+): RevealOutcome {
+    if (!isVersionStillCurrent()) return RevealOutcome.AbortedStaleVersion
+    val result = markRevealed(captured)
+    return if (result.isSuccess) {
+        RevealOutcome.Success
+    } else {
+        RevealOutcome.Failed(result.exceptionOrNull())
+    }
+}
+
 internal suspend fun executeConditionalReveal(
     captured: QuestionVersion,
     isVersionStillCurrent: () -> Boolean,
     markRevealed: suspend (QuestionVersion) -> Result<Unit>
-): Boolean {
-    if (!isVersionStillCurrent()) return false
-    markRevealed(captured)
-    return true
-}
+): Boolean = executeConditionalRevealResult(
+    captured = captured,
+    isVersionStillCurrent = isVersionStillCurrent,
+    markRevealed = markRevealed
+) !is RevealOutcome.AbortedStaleVersion
 
 internal enum class RoundCompletionOutcome {
     COMPLETED,
+    SAVE_FAILED,
+    STATUS_UPDATE_FAILED,
     ABORTED_BEFORE_SAVE,
     ABORTED_BEFORE_MARK_COMPLETED
 }
@@ -119,19 +141,78 @@ internal suspend fun executeConditionalRoundCompletion(
     saveRound: suspend () -> Result<Unit>,
     markCompleted: suspend (QuestionVersion) -> Result<Unit>,
     markNextActive: suspend (QuestionVersion) -> Result<Unit>,
-    onRoundSaved: () -> Unit
+    onRoundSaved: () -> Unit,
+    alreadySaved: Boolean = false,
+    onSaveFailure: (Throwable?) -> Unit = {},
+    onStatusUpdateFailure: (step: String, error: Throwable?) -> Unit = { _, _ -> }
 ): RoundCompletionOutcome {
-    if (!isCompletedStillCurrent()) return RoundCompletionOutcome.ABORTED_BEFORE_SAVE
-    val saveResult = saveRound()
-    if (saveResult.isSuccess) {
+    if (!alreadySaved) {
+        if (!isCompletedStillCurrent()) return RoundCompletionOutcome.ABORTED_BEFORE_SAVE
+        val saveResult = saveRound()
+        if (saveResult.isFailure) {
+            onSaveFailure(saveResult.exceptionOrNull())
+            return RoundCompletionOutcome.SAVE_FAILED
+        }
         onRoundSaved()
     }
     if (!isCompletedStillCurrent()) return RoundCompletionOutcome.ABORTED_BEFORE_MARK_COMPLETED
-    markCompleted(completedVersion)
+    val completeRes = markCompleted(completedVersion)
+    if (completeRes.isFailure) {
+        onStatusUpdateFailure("completed", completeRes.exceptionOrNull())
+        return RoundCompletionOutcome.STATUS_UPDATE_FAILED
+    }
     if (nextVersion != null && nextVersion != completedVersion && isNextStillCurrent()) {
-        markNextActive(nextVersion)
+        val nextRes = markNextActive(nextVersion)
+        if (nextRes.isFailure) {
+            onStatusUpdateFailure("next_active", nextRes.exceptionOrNull())
+            return RoundCompletionOutcome.STATUS_UPDATE_FAILED
+        }
     }
     return RoundCompletionOutcome.COMPLETED
+}
+
+internal suspend fun executeVersionedQueueUpdate(
+    targetVersion: QuestionVersion,
+    isVersionStillCurrent: () -> Boolean,
+    updateRemote: suspend (QuestionVersion) -> Result<Unit>
+): RevealOutcome {
+    if (!isVersionStillCurrent()) return RevealOutcome.AbortedStaleVersion
+    val res = updateRemote(targetVersion)
+    return if (res.isSuccess) {
+        RevealOutcome.Success
+    } else {
+        RevealOutcome.Failed(res.exceptionOrNull())
+    }
+}
+
+internal suspend fun executeSwapWithFeedback(
+    swapRemote: suspend () -> Result<Unit>,
+    onFailure: (Throwable?) -> Unit
+): Boolean {
+    val res = swapRemote()
+    return if (res.isSuccess) {
+        true
+    } else {
+        onFailure(res.exceptionOrNull())
+        false
+    }
+}
+
+internal suspend fun executeLiveConnectWithPersist(
+    startConnection: () -> Unit,
+    persistUsername: suspend () -> Result<Unit>,
+    onConnecting: () -> Unit,
+    onPersistFailure: (Throwable?) -> Unit
+): Boolean {
+    onConnecting()
+    startConnection()
+    val res = persistUsername()
+    return if (res.isSuccess) {
+        true
+    } else {
+        onPersistFailure(res.exceptionOrNull())
+        false
+    }
 }
 
 internal sealed interface QueueEngineAction {
@@ -378,6 +459,9 @@ class LiveSessionViewModel(
     private var activeRoundGeneration: Long = 0L
 
     @Volatile
+    private var lastSavedRoundId: String? = null
+
+    @Volatile
     private var userRequestedDisconnect: Boolean = false
 
     init {
@@ -476,7 +560,7 @@ class LiveSessionViewModel(
                     val flushPreview = if (hasNewWinner && isSpoilerHidden) {
                         "إجابة صحيحة (مخفية)"
                     } else {
-                        comment.text.take(40)
+                        ArabicNormalizer.takeCodePoints(comment.text, 40)
                     }
                     val flushCps = latestCps
                     val winnerTime = if (hasNewWinner) System.currentTimeMillis() else 0L
@@ -562,9 +646,15 @@ class LiveSessionViewModel(
         val apiKey = securePrefs.getBridgeApiKey()
         userRequestedDisconnect = false
         _liveState.update { it.copy(connectedUsername = cleanUser, connectionError = null, isReconnecting = false) }
-        liveGateway.connectLive(cleanUser, profile.wssBridgeUrl, apiKey)
         viewModelScope.launch {
-            repository.updateProfileSettings(mapOf("tiktokUsername" to cleanUser))
+            executeLiveConnectWithPersist(
+                startConnection = { liveGateway.connectLive(cleanUser, profile.wssBridgeUrl, apiKey) },
+                persistUsername = { repository.updateProfileSettings(mapOf("tiktokUsername" to cleanUser)) },
+                onConnecting = { _messages.tryEmit("جارٍ بدء الاتصال بالبث المباشر...") },
+                onPersistFailure = {
+                    _messages.tryEmit("تعذّر حفظ اسم الحساب في السحابة — سيستمر الاتصال محلياً")
+                }
+            )
         }
     }
 
@@ -634,8 +724,27 @@ class LiveSessionViewModel(
             }
         }
         if (running) {
+            val capturedVersion = QuestionVersion(item.id, instanceId)
             viewModelScope.launch {
-                repository.updateQueueItem(item.id, status = QueueItemStatus.ACTIVE)
+                executeVersionedQueueUpdate(
+                    targetVersion = capturedVersion,
+                    isVersionStillCurrent = {
+                        synchronized(roundTransitionLock) {
+                            capturedVersion.matches(_liveState.value) && isVersionPresentInQueue(capturedVersion)
+                        }
+                    },
+                    updateRemote = { version ->
+                        repository.updateQueueItem(
+                            itemId = version.id,
+                            status = QueueItemStatus.ACTIVE,
+                            expectedInstanceId = version.instanceId
+                        )
+                    }
+                ).let { outcome ->
+                    if (outcome is RevealOutcome.Failed) {
+                        _messages.tryEmit("تعذّر تحديث حالة السؤال في السحابة — تحقّق من الاتصال")
+                    }
+                }
             }
         }
     }
@@ -651,9 +760,9 @@ class LiveSessionViewModel(
             _messages.tryEmit("أضف إجابة واحدة على الأقل في طابور الـ 40 إجابة أولاً")
             return
         }
+        val activeInstance = active.itemInstanceId.trim()
         val canResume = synchronized(roundTransitionLock) {
             val state = _liveState.value
-            val activeInstance = active.itemInstanceId.trim()
             if (
                 state.roundStarted &&
                 (state.activeQueueItemInstanceId?.trim() ?: "") == activeInstance &&
@@ -666,8 +775,27 @@ class LiveSessionViewModel(
             }
         }
         if (canResume) {
+            val capturedVersion = QuestionVersion(active.id, activeInstance)
             viewModelScope.launch {
-                repository.updateQueueItem(active.id, status = QueueItemStatus.ACTIVE)
+                executeVersionedQueueUpdate(
+                    targetVersion = capturedVersion,
+                    isVersionStillCurrent = {
+                        synchronized(roundTransitionLock) {
+                            capturedVersion.matches(_liveState.value) && isVersionPresentInQueue(capturedVersion)
+                        }
+                    },
+                    updateRemote = { version ->
+                        repository.updateQueueItem(
+                            itemId = version.id,
+                            status = QueueItemStatus.ACTIVE,
+                            expectedInstanceId = version.instanceId
+                        )
+                    }
+                ).let { outcome ->
+                    if (outcome is RevealOutcome.Failed) {
+                        _messages.tryEmit("تعذّر تحديث حالة السؤال في السحابة — تحقّق من الاتصال")
+                    }
+                }
             }
             return
         }
@@ -726,26 +854,28 @@ class LiveSessionViewModel(
     }
 
     fun toggleRevealAnswer() {
-        val revealCapture: Pair<AnswerVisibilityState, QuestionVersion?> = synchronized(roundTransitionLock) {
+        val revealRequest: Pair<AnswerVisibilityState, QuestionVersion?> = synchronized(roundTransitionLock) {
             val current = _liveState.value
             val active = resolveActiveQuestionByVersion(current, currentQueueItems())
             if (current.activeQueueItemId != null && active == null) {
-                // Slot was replaced/deleted and reconciliation has not finished yet — do not touch the new question.
+                _messages.tryEmit("تغيّرت نسخة السؤال — أُلغي كشف الإجابة")
                 return@synchronized null
             }
             val next = when (current.answerVisibility) {
                 AnswerVisibilityState.REVEALED -> AnswerVisibilityState.MASKED
                 AnswerVisibilityState.MASKED, AnswerVisibilityState.PEEKING -> AnswerVisibilityState.REVEALED
             }
-            _liveState.value = current.copy(answerVisibility = next)
+            if (next == AnswerVisibilityState.MASKED) {
+                _liveState.value = current.copy(answerVisibility = AnswerVisibilityState.MASKED)
+            }
             val version = active?.let { QuestionVersion(it.id, it.itemInstanceId.trim()) }
             next to version
         } ?: return
 
-        val (next, captured) = revealCapture
+        val (next, captured) = revealRequest
         if (next == AnswerVisibilityState.REVEALED && captured != null) {
             viewModelScope.launch {
-                executeConditionalReveal(
+                val outcome = executeConditionalRevealResult(
                     captured = captured,
                     isVersionStillCurrent = {
                         synchronized(roundTransitionLock) {
@@ -760,6 +890,21 @@ class LiveSessionViewModel(
                         )
                     }
                 )
+                when (outcome) {
+                    RevealOutcome.Success -> {
+                        synchronized(roundTransitionLock) {
+                            if (captured.matches(_liveState.value) && isVersionPresentInQueue(captured)) {
+                                _liveState.update { it.copy(answerVisibility = AnswerVisibilityState.REVEALED) }
+                            }
+                        }
+                    }
+                    RevealOutcome.AbortedStaleVersion -> {
+                        _messages.tryEmit("تغيّرت نسخة السؤال — أُلغي كشف الإجابة لحماية السؤال الجديد")
+                    }
+                    is RevealOutcome.Failed -> {
+                        _messages.tryEmit("تعذّر كشف الإجابة سحابياً — تحقّق من الاتصال وأعد المحاولة")
+                    }
+                }
             }
         }
     }
@@ -780,7 +925,8 @@ class LiveSessionViewModel(
         val mode = _liveState.value.currentMode
         val streamUser = _liveState.value.connectedUsername.ifBlank { currentProfile().tiktokUsername }
 
-        // Atomically verify exact (id + itemInstanceId) identity and snapshot completed round before advancing.
+        // Atomically verify exact (id + itemInstanceId) identity and snapshot completed round.
+        // Do NOT advance or clear winners until saveRound() succeeds in Firestore.
         val transition = synchronized(roundTransitionLock) {
             val current = _liveState.value
             if (current.isSavingRound) return
@@ -794,8 +940,7 @@ class LiveSessionViewModel(
             val expectedVersion = QuestionVersion(expectedId, expectedInstance)
             val resolvedIdx = list.indexOfFirst { expectedVersion.matches(it) }
             if (resolvedIdx < 0) {
-                // Slot was replaced/deleted before completion could run — abort without saving empty round
-                // or touching the new question.
+                _messages.tryEmit("تغيّرت نسخة السؤال — أُلغي إنهاء الجولة لحماية السؤال الجديد")
                 return
             }
             val resolvedCompleted = list[resolvedIdx]
@@ -807,48 +952,37 @@ class LiveSessionViewModel(
             val targetNextItem = list[targetNextIdx]
             val nextVersion = QuestionVersion(targetNextItem.id, targetNextItem.itemInstanceId.trim())
             val wasRunning = current.roundRunning
+            val roundId = "rnd_${expectedId}_${expectedInstance.ifBlank { "legacy" }}_${snapshot.generation}"
 
-            activeRoundGeneration = matchEngine.startRound(
-                itemId = nextVersion.id,
-                itemInstanceId = nextVersion.instanceId,
-                rawAnswers = targetNextItem.answers,
-                smartArabicMatch = smartArabic
-            )
             _liveState.value = current.copy(
                 isSavingRound = true,
-                activeQueueItemId = nextVersion.id,
-                activeQueueItemInstanceId = nextVersion.instanceId,
-                activeQueueIndex = targetNextIdx,
-                roundStarted = wasRunning,
-                roundRunning = wasRunning,
-                answerVisibility = AnswerVisibilityState.MASKED,
-                winners = emptyList(),
-                processedCommentsCount = 0,
+                roundRunning = false,
                 commentsPerSecond = 0
             )
             CompletedRoundTransition(
+                roundId = roundId,
                 completedItem = resolvedCompleted,
                 completedVersion = expectedVersion,
                 completedIdx = resolvedIdx,
                 winners = safeWinners,
                 processedCount = safeProcessed,
                 nextIdx = targetNextIdx,
-                nextVersion = nextVersion
+                nextItem = targetNextItem,
+                nextVersion = nextVersion,
+                wasRunning = wasRunning
             )
         }
 
         viewModelScope.launch {
+            var advancedToNext = false
             try {
-                executeConditionalRoundCompletion(
+                val alreadySaved = (lastSavedRoundId == transition.roundId)
+                val outcome = executeConditionalRoundCompletion(
                     completedVersion = transition.completedVersion,
                     nextVersion = transition.nextVersion,
+                    alreadySaved = alreadySaved,
                     isCompletedStillCurrent = { isVersionPresentInQueue(transition.completedVersion) },
-                    isNextStillCurrent = {
-                        synchronized(roundTransitionLock) {
-                            transition.nextVersion.matches(_liveState.value) &&
-                                isVersionPresentInQueue(transition.nextVersion)
-                        }
-                    },
+                    isNextStillCurrent = { isVersionPresentInQueue(transition.nextVersion) },
                     saveRound = {
                         repository.saveCompletedRound(
                             promptLabel = transition.completedItem.promptLabel.ifBlank { "السؤال ${transition.completedIdx + 1}" },
@@ -856,7 +990,8 @@ class LiveSessionViewModel(
                             tiktokUsername = streamUser,
                             totalParticipants = transition.processedCount,
                             winners = transition.winners,
-                            mode = mode
+                            mode = mode,
+                            roundId = transition.roundId
                         )
                     },
                     markCompleted = { version ->
@@ -874,25 +1009,75 @@ class LiveSessionViewModel(
                         )
                     },
                     onRoundSaved = {
+                        lastSavedRoundId = transition.roundId
                         _liveState.update { it.copy(lastRoundSavedAtMs = System.currentTimeMillis()) }
                     }
                 )
+
+                when (outcome) {
+                    RoundCompletionOutcome.COMPLETED -> {
+                        synchronized(roundTransitionLock) {
+                            if (isVersionPresentInQueue(transition.nextVersion)) {
+                                activeRoundGeneration = matchEngine.startRound(
+                                    itemId = transition.nextVersion.id,
+                                    itemInstanceId = transition.nextVersion.instanceId,
+                                    rawAnswers = transition.nextItem.answers,
+                                    smartArabicMatch = smartArabic
+                                )
+                                _liveState.update {
+                                    it.copy(
+                                        activeQueueItemId = transition.nextVersion.id,
+                                        activeQueueItemInstanceId = transition.nextVersion.instanceId,
+                                        activeQueueIndex = transition.nextIdx,
+                                        roundStarted = transition.wasRunning,
+                                        roundRunning = transition.wasRunning,
+                                        answerVisibility = AnswerVisibilityState.MASKED,
+                                        winners = emptyList(),
+                                        processedCommentsCount = 0,
+                                        commentsPerSecond = 0
+                                    )
+                                }
+                                advancedToNext = true
+                            }
+                        }
+                        if (advancedToNext) {
+                            _messages.tryEmit("تم حفظ الجولة والانتقال إلى (${transition.nextIdx + 1} من ${list.size})")
+                        }
+                    }
+                    RoundCompletionOutcome.SAVE_FAILED -> {
+                        synchronized(roundTransitionLock) {
+                            _liveState.update { it.copy(roundRunning = transition.wasRunning) }
+                        }
+                        _messages.tryEmit("تعذّر حفظ الجولة — تم الاحتفاظ بالفائزين والبيانات، تحقّق من الاتصال وأعد المحاولة")
+                    }
+                    RoundCompletionOutcome.STATUS_UPDATE_FAILED -> {
+                        synchronized(roundTransitionLock) {
+                            _liveState.update { it.copy(roundRunning = false) }
+                        }
+                        _messages.tryEmit("تم حفظ الجولة، لكن تعذّر تحديث حالة السؤال — أعد المحاولة لإكمال التحديث دون تكرار السجل")
+                    }
+                    RoundCompletionOutcome.ABORTED_BEFORE_SAVE,
+                    RoundCompletionOutcome.ABORTED_BEFORE_MARK_COMPLETED -> {
+                        _messages.tryEmit("تغيّرت نسخة السؤال في الطابور — أُلغي التحديث القديم لحماية السؤال الجديد")
+                    }
+                }
             } finally {
                 _liveState.update { it.copy(isSavingRound = false) }
             }
         }
-
-        _messages.tryEmit("تم حفظ السؤال والانتقال إلى (${transition.nextIdx + 1} من ${list.size})")
     }
 
     private data class CompletedRoundTransition(
+        val roundId: String,
         val completedItem: QueueItem,
         val completedVersion: QuestionVersion,
         val completedIdx: Int,
         val winners: List<MatchedWinner>,
         val processedCount: Int,
         val nextIdx: Int,
-        val nextVersion: QuestionVersion
+        val nextItem: QueueItem,
+        val nextVersion: QuestionVersion,
+        val wasRunning: Boolean
     )
 
     fun selectQueueIndex(index: Int) {
@@ -1051,37 +1236,54 @@ class LiveSessionViewModel(
             return
         }
         val smart = currentProfile().smartArabicMatch
-        synchronized(roundTransitionLock) {
-            if (
-                _liveState.value.activeQueueItemId == item.id &&
-                (_liveState.value.activeQueueItemInstanceId?.trim() ?: "") == item.itemInstanceId.trim()
-            ) {
-                activeRoundGeneration = matchEngine.startRound(
-                    itemId = item.id,
-                    itemInstanceId = item.itemInstanceId.trim(),
-                    rawAnswers = answers,
-                    smartArabicMatch = smart
-                )
-                _liveState.update {
-                    it.copy(
-                        roundStarted = it.roundRunning,
-                        winners = emptyList(),
-                        processedCommentsCount = 0,
-                        commentsPerSecond = 0
+        val capturedVersion = QuestionVersion(item.id, item.itemInstanceId.trim())
+        val safePrompt = ArabicNormalizer.sanitizePromptLabel(
+            promptLabel,
+            ArabicNormalizer.MAX_PROMPT_LABEL_CODE_POINTS
+        ).ifBlank { item.promptLabel }
+
+        viewModelScope.launch {
+            val outcome = executeVersionedQueueUpdate(
+                targetVersion = capturedVersion,
+                isVersionStillCurrent = { isVersionPresentInQueue(capturedVersion) },
+                updateRemote = { version ->
+                    repository.updateQueueItem(
+                        itemId = version.id,
+                        promptLabel = safePrompt,
+                        answers = answers,
+                        smartArabic = smart,
+                        expectedInstanceId = version.instanceId
                     )
                 }
-            }
-        }
-        viewModelScope.launch {
-            repository.updateQueueItem(
-                itemId = item.id,
-                promptLabel = ArabicNormalizer.sanitizeDisplayText(promptLabel, 80).ifBlank { item.promptLabel },
-                answers = answers,
-                smartArabic = smart
-            ).onSuccess {
-                _messages.tryEmit("تم تحديث الإجابة بأمان")
-            }.onFailure {
-                _messages.tryEmit(it.localizedMessage ?: "فشل تحديث الإجابة")
+            )
+            when (outcome) {
+                RevealOutcome.Success -> {
+                    synchronized(roundTransitionLock) {
+                        if (capturedVersion.matches(_liveState.value)) {
+                            activeRoundGeneration = matchEngine.startRound(
+                                itemId = capturedVersion.id,
+                                itemInstanceId = capturedVersion.instanceId,
+                                rawAnswers = answers,
+                                smartArabicMatch = smart
+                            )
+                            _liveState.update {
+                                it.copy(
+                                    roundStarted = it.roundRunning,
+                                    winners = emptyList(),
+                                    processedCommentsCount = 0,
+                                    commentsPerSecond = 0
+                                )
+                            }
+                        }
+                    }
+                    _messages.tryEmit("تم تحديث الإجابة بأمان")
+                }
+                RevealOutcome.AbortedStaleVersion -> {
+                    _messages.tryEmit("تغيّرت نسخة السؤال — أُلغي التعديل لحماية السؤال الجديد")
+                }
+                is RevealOutcome.Failed -> {
+                    _messages.tryEmit("فشل تحديث الإجابة — تحقّق من الاتصال وأعد المحاولة")
+                }
             }
         }
     }
@@ -1093,11 +1295,18 @@ class LiveSessionViewModel(
         val targetIdx = if (moveUp) idx - 1 else idx + 1
         if (targetIdx !in list.indices) return
         viewModelScope.launch {
-            repository.swapQueueOrder(
-                first = list[idx],
-                second = list[targetIdx],
-                firstNewIndex = targetIdx.coerceIn(0, 39),
-                secondNewIndex = idx.coerceIn(0, 39)
+            executeSwapWithFeedback(
+                swapRemote = {
+                    repository.swapQueueOrder(
+                        first = list[idx],
+                        second = list[targetIdx],
+                        firstNewIndex = targetIdx.coerceIn(0, 39),
+                        secondNewIndex = idx.coerceIn(0, 39)
+                    )
+                },
+                onFailure = {
+                    _messages.tryEmit("تعذّر حفظ ترتيب الطابور — تحقّق من الاتصال وأعد المحاولة")
+                }
             )
         }
     }
