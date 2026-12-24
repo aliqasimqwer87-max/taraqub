@@ -111,13 +111,13 @@ service cloud.firestore {
         (list.size() <= 9 || list[9].matches(pattern));
     }
 
-    // Validates exact 4-key map shape, strict types, and bounds while staying under Firestore's 1,000-expression limit for 10 winners.
-    // Note: RE2 (?s)^.{0,N}$ fails closed on non-strings and bounds Unicode code points in linear time (matches newlines/Arabic).
+    // Validates exact 4-key map shape, strict types, and Unicode code-point bounds matching Kotlin client policy.
+    // Disallows \r and \n, rejects leading/trailing spaces, requires non-empty username (1..40), allows empty comment (0..120).
     function isValidWinner(w) {
       return w is map && w.size() == 4 &&
         w.rank is int && w.rank > 0 && w.rank < 11 &&
-        w.username.matches('(?s)^.{0,40}$') &&
-        w.comment.matches('(?s)^.{0,120}$') &&
+        w.username.matches('^[^\\s\\r\\n]([^\\r\\n]{0,38}[^\\s\\r\\n])?$') &&
+        w.comment.matches('^(|[^\\s\\r\\n]([^\\r\\n]{0,118}[^\\s\\r\\n])?)$') &&
         w.deltaMs is int && w.deltaMs >= 0 && w.deltaMs <= 86400000;
     }
 
@@ -155,8 +155,8 @@ service cloud.firestore {
       return data.userId == userId &&
         data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 39 &&
         data.promptLabel is string && data.promptLabel.size() <= 100 &&
-        isValidStringList10(data.answers, '(?s)^.{1,60}$') &&
-        isValidStringList10(data.normalizedAnswers, '(?s)^.{1,120}$') &&
+        isValidStringList10(data.answers, '^[^\\s\\r\\n]([^\\r\\n]{0,58}[^\\s\\r\\n])?$') &&
+        isValidStringList10(data.normalizedAnswers, '^[^\\s\\r\\n]([^\\r\\n]{0,118}[^\\s\\r\\n])?$') &&
         data.answers.size() == data.normalizedAnswers.size() &&
         data.status in ['WAITING', 'ACTIVE', 'REVEALED', 'COMPLETED'] &&
         (!('itemInstanceId' in data) || isValidInstanceId(data.itemInstanceId)) &&

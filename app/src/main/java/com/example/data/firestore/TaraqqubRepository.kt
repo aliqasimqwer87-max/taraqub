@@ -98,7 +98,18 @@ internal object QueueSlotAllocator {
  * Per-user authenticated Firestore repository targeting the provisioned named database ID.
  * All writes return Result<T>, omit @DocumentId keys, use server timestamps, and never swallow CancellationException.
  */
-class TaraqqubRepository(private val db: FirebaseFirestore) {
+class TaraqqubRepository(
+    private val db: FirebaseFirestore,
+    private val userIdProvider: () -> String
+) {
+
+    constructor(db: FirebaseFirestore) : this(
+        db = db,
+        userIdProvider = {
+            Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً")
+        }
+    )
 
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -106,11 +117,28 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         )
     )
 
-    private val auth = Firebase.auth
+    private val auth get() = Firebase.auth
 
     private fun requireUserId(): String =
-        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        userIdProvider().takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً")
+
+    private fun sanitizeAnswersForStorage(rawAnswers: List<String>): List<String> =
+        rawAnswers
+            .map { ArabicNormalizer.sanitizeDisplayText(it, ArabicNormalizer.MAX_ANSWER_CODE_POINTS) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(10)
+
+    private fun normalizeAnswerForStorage(raw: String, smartArabic: Boolean): String {
+        val normalized = ArabicNormalizer.normalize(raw, smartArabic)
+            .ifEmpty { raw }
+        val sanitized = ArabicNormalizer.sanitizeDisplayText(
+            normalized,
+            ArabicNormalizer.MAX_NORMALIZED_ANSWER_CODE_POINTS
+        )
+        return sanitized.ifEmpty { "—" }
+    }
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
     private fun queueCollection(uid: String) = userDoc(uid).collection("answer_queue")
@@ -311,24 +339,25 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                     val freeSlot = QueueSlotAllocator.nextFreeSlot(occupiedSlotIds)
                         ?: return@runTransaction QueueSlotAllocator.LegacyMoveResult.NO_FREE_SLOT
 
-                    val rawAnswers = (legacySnap.get("answers") as? List<*>)
-                        ?.mapNotNull { it as? String }
-                        ?.map { it.trim().take(60) }
-                        ?.filter { it.isNotEmpty() }
-                        ?.distinct()
-                        ?.take(10)
-                        .orEmpty()
+                    val rawAnswers = sanitizeAnswersForStorage(
+                        (legacySnap.get("answers") as? List<*>).orEmpty().mapNotNull { it as? String }
+                    )
                     val safeAnswers = if (rawAnswers.isNotEmpty()) rawAnswers else listOf("—")
                     val rawNormalized = (legacySnap.get("normalizedAnswers") as? List<*>)
                         ?.mapNotNull { it as? String }
-                        ?.map { it.trim().take(120) }
+                        ?.map {
+                            ArabicNormalizer.sanitizeDisplayText(
+                                it,
+                                ArabicNormalizer.MAX_NORMALIZED_ANSWER_CODE_POINTS
+                            )
+                        }
                         ?.filter { it.isNotEmpty() }
                         ?.take(10)
                         .orEmpty()
                     val safeNormalized = if (rawNormalized.size == safeAnswers.size) {
                         rawNormalized
                     } else {
-                        safeAnswers.map { ArabicNormalizer.normalize(it, true).ifEmpty { it.lowercase() }.take(120) }
+                        safeAnswers.map { normalizeAnswerForStorage(it, true) }
                     }
                     val desiredOrder = legacySnap.getLong("orderIndex")?.toInt()
                     val finalOrder = if (desiredOrder != null && desiredOrder in 0 until QueueSlotAllocator.MAX_SLOTS && desiredOrder !in usedOrders) {
@@ -378,11 +407,9 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         return try {
             val uid = requireUserId()
             require(orderIndex in 0 until QueueSlotAllocator.MAX_SLOTS) { "الحد الأقصى للطابور هو 40 إجابة" }
-            val cleanAnswers = answers.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct().take(10)
+            val cleanAnswers = sanitizeAnswersForStorage(answers)
             require(cleanAnswers.isNotEmpty()) { "أدخل كلمة أو إجابة واحدة على الأقل" }
-            val normalized = cleanAnswers.map {
-                ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
-            }
+            val normalized = cleanAnswers.map { normalizeAnswerForStorage(it, smartArabic) }
 
             // Migrate legacy items first if any exist; surface overflow cleanly without deleting data
             val migration = migrateLegacyQueueIfNeeded(uid).getOrThrow()
@@ -488,12 +515,7 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             require(entries.isNotEmpty()) { "أدخل كلمة واحدة على الأقل" }
 
             val cleanedEntries = entries.mapNotNull { entry ->
-                val clean = entry
-                    .map { it.trim().take(60) }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .take(10)
-                clean.ifEmpty { null }
+                sanitizeAnswersForStorage(entry).ifEmpty { null }
             }
             require(cleanedEntries.isNotEmpty()) { "أدخل كلمة واحدة على الأقل" }
 
@@ -524,9 +546,7 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                     // Overwrite/create slots 0..(toWrite.size - 1) with guaranteed rotated itemInstanceId
                     for (i in toWrite.indices) {
                         val cleanAnswers = toWrite[i]
-                        val normalized = cleanAnswers.map {
-                            ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
-                        }
+                        val normalized = cleanAnswers.map { normalizeAnswerForStorage(it, smartArabic) }
                         val existingSlotSnap = slotSnaps[i]
                         val previousInstanceId = if (existingSlotSnap.exists()) {
                             existingSlotSnap.getString("itemInstanceId")
@@ -613,9 +633,7 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
 
                     for (idx in 0 until limit) {
                         val cleanAnswers = cleanedEntries[idx]
-                        val normalized = cleanAnswers.map {
-                            ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
-                        }
+                        val normalized = cleanAnswers.map { normalizeAnswerForStorage(it, smartArabic) }
                         val slot = freeSlots[idx]
                         val order = freeOrders[idx]
                         val docRef = queueCollection(uid).document(QueueSlotAllocator.slotDocId(slot))
@@ -650,9 +668,10 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         answers: List<String>? = null,
         orderIndex: Int? = null,
         status: QueueItemStatus? = null,
-        smartArabic: Boolean = true
+        smartArabic: Boolean = true,
+        expectedInstanceId: String? = null
     ): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/answer_queue/$itemId"
+        var path = "users/${runCatching { requireUserId() }.getOrElse { "unauthenticated" }}/answer_queue/$itemId"
         return try {
             val uid = requireUserId()
             require(itemId.isNotBlank()) { "معرف الإجابة غير صالح" }
@@ -662,12 +681,10 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             if (promptLabel != null) updates["promptLabel"] = promptLabel.trim().take(100)
             if (status != null) updates["status"] = status.name
             if (answers != null) {
-                val cleanAnswers = answers.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct().take(10)
+                val cleanAnswers = sanitizeAnswersForStorage(answers)
                 require(cleanAnswers.isNotEmpty()) { "أدخل كلمة واحدة على الأقل" }
                 updates["answers"] = cleanAnswers
-                updates["normalizedAnswers"] = cleanAnswers.map {
-                    ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
-                }
+                updates["normalizedAnswers"] = cleanAnswers.map { normalizeAnswerForStorage(it, smartArabic) }
             }
 
             if (orderIndex != null) {
@@ -678,6 +695,12 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                     if (!targetSnap.exists()) {
                         throw IllegalStateException("العنصر المطلوب تعديله غير موجود")
                     }
+                    if (expectedInstanceId != null) {
+                        val serverInstance = targetSnap.getString("itemInstanceId")?.trim() ?: ""
+                        if (serverInstance != expectedInstanceId.trim()) {
+                            throw IllegalStateException("تغيّرت نسخة السؤال داخل الخانة — أُلغي التحديث")
+                        }
+                    }
                     val conflict = slotSnaps.any {
                         it.exists() && it.id != itemId && it.getLong("orderIndex")?.toInt() == orderIndex
                     }
@@ -685,6 +708,20 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                         throw IllegalStateException("هذا الترتيب مستخدم بالفعل — أعد المحاولة")
                     }
                     updates["orderIndex"] = orderIndex.toLong()
+                    tx.update(docRef, updates)
+                }.await()
+            } else if (expectedInstanceId != null) {
+                // Single-document conditional transaction prevents stale REVEALED/COMPLETED/ACTIVE writes
+                // if the slot was replaced remotely between capturing identity and committing.
+                db.runTransaction { tx ->
+                    val targetSnap = tx.get(docRef)
+                    if (!targetSnap.exists()) {
+                        throw IllegalStateException("العنصر المطلوب تعديله غير موجود")
+                    }
+                    val serverInstance = targetSnap.getString("itemInstanceId")?.trim() ?: ""
+                    if (serverInstance != expectedInstanceId.trim()) {
+                        throw IllegalStateException("تغيّرت نسخة السؤال داخل الخانة — أُلغي التحديث")
+                    }
                     tx.update(docRef, updates)
                 }.await()
             } else {
@@ -803,9 +840,13 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             val docRef = roundsCollection(uid).document()
             path = docRef.path
             val winnerMaps = winners.take(10).map { w ->
+                val safeUsername = ArabicNormalizer.sanitizeDisplayText(
+                    w.uniqueUsername.ifBlank { w.userId },
+                    ArabicNormalizer.MAX_WINNER_USERNAME_CODE_POINTS
+                ).ifBlank { "viewer" }
                 mapOf(
                     "rank" to w.rank.coerceIn(1, 10).toLong(),
-                    "username" to w.uniqueUsername.take(40),
+                    "username" to safeUsername,
                     "comment" to "",
                     "deltaMs" to w.deltaFromStartMs.coerceIn(0L, 86_400_000L)
                 )

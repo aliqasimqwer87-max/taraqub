@@ -268,12 +268,19 @@ class LiveMatchEngine(
             comment.displayName.ifBlank { comment.uniqueUsername },
             48
         ).ifBlank { "متابع" }
-        val safeText = ArabicNormalizer.sanitizeDisplayText(comment.text, 120)
+        val safeText = ArabicNormalizer.sanitizeDisplayText(
+            comment.text,
+            ArabicNormalizer.MAX_WINNER_COMMENT_CODE_POINTS
+        )
+        val safeUsername = ArabicNormalizer.sanitizeDisplayText(
+            comment.uniqueUsername.ifBlank { comment.userId },
+            ArabicNormalizer.MAX_WINNER_USERNAME_CODE_POINTS
+        ).ifBlank { "viewer" }
 
         val winner = MatchedWinner(
             rank = winners.size + 1,
             userId = comment.userId,
-            uniqueUsername = ArabicNormalizer.sanitizeDisplayText(comment.uniqueUsername, 40),
+            uniqueUsername = safeUsername,
             displayName = safeDisplay,
             avatarUrl = comment.avatarUrl,
             commentText = safeText,

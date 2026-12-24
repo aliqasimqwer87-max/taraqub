@@ -71,6 +71,69 @@ data class LiveBoardState(
     val streamLogoPath: String = ""
 )
 
+internal data class QuestionVersion(
+    val id: String,
+    val instanceId: String
+) {
+    fun matches(item: QueueItem): Boolean =
+        id == item.id && instanceId == item.itemInstanceId.trim()
+
+    fun matches(state: LiveBoardState): Boolean =
+        id == state.activeQueueItemId && instanceId == (state.activeQueueItemInstanceId?.trim() ?: "")
+}
+
+internal fun resolveActiveQuestionByVersion(
+    state: LiveBoardState,
+    queue: List<QueueItem>
+): QueueItem? {
+    if (queue.isEmpty()) return null
+    val activeId = state.activeQueueItemId
+    if (activeId != null) {
+        val activeInstance = state.activeQueueItemInstanceId?.trim() ?: ""
+        return queue.firstOrNull { it.id == activeId && it.itemInstanceId.trim() == activeInstance }
+    }
+    return queue[state.activeQueueIndex.coerceIn(0, queue.lastIndex)]
+}
+
+internal suspend fun executeConditionalReveal(
+    captured: QuestionVersion,
+    isVersionStillCurrent: () -> Boolean,
+    markRevealed: suspend (QuestionVersion) -> Result<Unit>
+): Boolean {
+    if (!isVersionStillCurrent()) return false
+    markRevealed(captured)
+    return true
+}
+
+internal enum class RoundCompletionOutcome {
+    COMPLETED,
+    ABORTED_BEFORE_SAVE,
+    ABORTED_BEFORE_MARK_COMPLETED
+}
+
+internal suspend fun executeConditionalRoundCompletion(
+    completedVersion: QuestionVersion,
+    nextVersion: QuestionVersion?,
+    isCompletedStillCurrent: () -> Boolean,
+    isNextStillCurrent: () -> Boolean,
+    saveRound: suspend () -> Result<Unit>,
+    markCompleted: suspend (QuestionVersion) -> Result<Unit>,
+    markNextActive: suspend (QuestionVersion) -> Result<Unit>,
+    onRoundSaved: () -> Unit
+): RoundCompletionOutcome {
+    if (!isCompletedStillCurrent()) return RoundCompletionOutcome.ABORTED_BEFORE_SAVE
+    val saveResult = saveRound()
+    if (saveResult.isSuccess) {
+        onRoundSaved()
+    }
+    if (!isCompletedStillCurrent()) return RoundCompletionOutcome.ABORTED_BEFORE_MARK_COMPLETED
+    markCompleted(completedVersion)
+    if (nextVersion != null && nextVersion != completedVersion && isNextStillCurrent()) {
+        markNextActive(nextVersion)
+    }
+    return RoundCompletionOutcome.COMPLETED
+}
+
 internal sealed interface QueueEngineAction {
     data object None : QueueEngineAction
     data object ClearEngine : QueueEngineAction
@@ -483,14 +546,11 @@ class LiveSessionViewModel(
 
     fun currentActiveItem(): QueueItem? {
         val list = currentQueueItems()
-        if (list.isEmpty()) return null
-        val state = _liveState.value
-        val byId = state.activeQueueItemId?.let { id -> list.firstOrNull { it.id == id } }
-        if (byId != null) return byId
-        if (state.activeQueueItemId != null) return null
-        val safeIdx = state.activeQueueIndex.coerceIn(0, list.lastIndex)
-        return list[safeIdx]
+        return resolveActiveQuestionByVersion(_liveState.value, list)
     }
+
+    private fun isVersionPresentInQueue(version: QuestionVersion): Boolean =
+        currentQueueItems().any { version.matches(it) }
 
     fun connectLiveStream(usernameInput: String) {
         val cleanUser = ArabicNormalizer.sanitizeTikTokUsername(usernameInput)
@@ -666,16 +726,40 @@ class LiveSessionViewModel(
     }
 
     fun toggleRevealAnswer() {
-        val next = when (_liveState.value.answerVisibility) {
-            AnswerVisibilityState.REVEALED -> AnswerVisibilityState.MASKED
-            AnswerVisibilityState.MASKED, AnswerVisibilityState.PEEKING -> AnswerVisibilityState.REVEALED
-        }
-        _liveState.update { it.copy(answerVisibility = next) }
+        val revealCapture: Pair<AnswerVisibilityState, QuestionVersion?> = synchronized(roundTransitionLock) {
+            val current = _liveState.value
+            val active = resolveActiveQuestionByVersion(current, currentQueueItems())
+            if (current.activeQueueItemId != null && active == null) {
+                // Slot was replaced/deleted and reconciliation has not finished yet — do not touch the new question.
+                return@synchronized null
+            }
+            val next = when (current.answerVisibility) {
+                AnswerVisibilityState.REVEALED -> AnswerVisibilityState.MASKED
+                AnswerVisibilityState.MASKED, AnswerVisibilityState.PEEKING -> AnswerVisibilityState.REVEALED
+            }
+            _liveState.value = current.copy(answerVisibility = next)
+            val version = active?.let { QuestionVersion(it.id, it.itemInstanceId.trim()) }
+            next to version
+        } ?: return
 
-        if (next == AnswerVisibilityState.REVEALED) {
-            val active = currentActiveItem() ?: return
+        val (next, captured) = revealCapture
+        if (next == AnswerVisibilityState.REVEALED && captured != null) {
             viewModelScope.launch {
-                repository.updateQueueItem(active.id, status = QueueItemStatus.REVEALED)
+                executeConditionalReveal(
+                    captured = captured,
+                    isVersionStillCurrent = {
+                        synchronized(roundTransitionLock) {
+                            captured.matches(_liveState.value) && isVersionPresentInQueue(captured)
+                        }
+                    },
+                    markRevealed = { version ->
+                        repository.updateQueueItem(
+                            itemId = version.id,
+                            status = QueueItemStatus.REVEALED,
+                            expectedInstanceId = version.instanceId
+                        )
+                    }
+                )
             }
         }
     }
@@ -690,92 +774,125 @@ class LiveSessionViewModel(
     }
 
     fun completeRoundAndAdvance() {
-        if (_liveState.value.isSavingRound) return
         val list = currentQueueItems()
         if (list.isEmpty()) return
         val smartArabic = currentProfile().smartArabicMatch
         val mode = _liveState.value.currentMode
         val streamUser = _liveState.value.connectedUsername.ifBlank { currentProfile().tiktokUsername }
 
-        // Atomically snapshot the completed question and advance the engine to the next question
-        val (completedItem, completedIdx, winnersSnapshot, processedCount, nextIdx, nextItem) =
-            synchronized(roundTransitionLock) {
-                val snapshot = matchEngine.getSnapshot()
-                val resolvedCompleted = snapshot.itemId?.let { id -> list.firstOrNull { it.id == id } }
-                    ?: currentActiveItem()
-                    ?: return
-                val resolvedIdx = list.indexOfFirst { it.id == resolvedCompleted.id }.coerceAtLeast(0)
-                val sameQuestion = (snapshot.itemId == null || snapshot.itemId == resolvedCompleted.id) &&
-                    (snapshot.itemInstanceId ?: "") == resolvedCompleted.itemInstanceId.trim()
-                val safeWinners = if (sameQuestion) snapshot.winners else emptyList()
-                val safeProcessed = if (sameQuestion) snapshot.processedCommentsCount else 0
-
-                val targetNextIdx = if (resolvedIdx + 1 < list.size) resolvedIdx + 1 else 0
-                val targetNextItem = list[targetNextIdx]
-                val nextInstanceId = targetNextItem.itemInstanceId.trim()
-                val wasRunning = _liveState.value.roundRunning
-
-                activeRoundGeneration = matchEngine.startRound(
-                    itemId = targetNextItem.id,
-                    itemInstanceId = nextInstanceId,
-                    rawAnswers = targetNextItem.answers,
-                    smartArabicMatch = smartArabic
-                )
-                _liveState.update {
-                    it.copy(
-                        isSavingRound = true,
-                        activeQueueItemId = targetNextItem.id,
-                        activeQueueItemInstanceId = nextInstanceId,
-                        activeQueueIndex = targetNextIdx,
-                        roundStarted = wasRunning,
-                        roundRunning = wasRunning,
-                        answerVisibility = AnswerVisibilityState.MASKED,
-                        winners = emptyList(),
-                        processedCommentsCount = 0,
-                        commentsPerSecond = 0
-                    )
-                }
-                CompletedRoundTransition(
-                    completedItem = resolvedCompleted,
-                    completedIdx = resolvedIdx,
-                    winners = safeWinners,
-                    processedCount = safeProcessed,
-                    nextIdx = targetNextIdx,
-                    nextItem = targetNextItem
-                )
+        // Atomically verify exact (id + itemInstanceId) identity and snapshot completed round before advancing.
+        val transition = synchronized(roundTransitionLock) {
+            val current = _liveState.value
+            if (current.isSavingRound) return
+            val snapshot = matchEngine.getSnapshot()
+            val expectedId = snapshot.itemId ?: current.activeQueueItemId ?: return
+            val expectedInstance = if (snapshot.itemId != null) {
+                snapshot.itemInstanceId?.trim() ?: ""
+            } else {
+                current.activeQueueItemInstanceId?.trim() ?: ""
             }
+            val expectedVersion = QuestionVersion(expectedId, expectedInstance)
+            val resolvedIdx = list.indexOfFirst { expectedVersion.matches(it) }
+            if (resolvedIdx < 0) {
+                // Slot was replaced/deleted before completion could run — abort without saving empty round
+                // or touching the new question.
+                return
+            }
+            val resolvedCompleted = list[resolvedIdx]
+            val sameStateAndSnapshot = (snapshot.itemId == null || expectedVersion.matches(current))
+            val safeWinners = if (sameStateAndSnapshot) snapshot.winners else emptyList()
+            val safeProcessed = if (sameStateAndSnapshot) snapshot.processedCommentsCount else 0
+
+            val targetNextIdx = if (resolvedIdx + 1 < list.size) resolvedIdx + 1 else 0
+            val targetNextItem = list[targetNextIdx]
+            val nextVersion = QuestionVersion(targetNextItem.id, targetNextItem.itemInstanceId.trim())
+            val wasRunning = current.roundRunning
+
+            activeRoundGeneration = matchEngine.startRound(
+                itemId = nextVersion.id,
+                itemInstanceId = nextVersion.instanceId,
+                rawAnswers = targetNextItem.answers,
+                smartArabicMatch = smartArabic
+            )
+            _liveState.value = current.copy(
+                isSavingRound = true,
+                activeQueueItemId = nextVersion.id,
+                activeQueueItemInstanceId = nextVersion.instanceId,
+                activeQueueIndex = targetNextIdx,
+                roundStarted = wasRunning,
+                roundRunning = wasRunning,
+                answerVisibility = AnswerVisibilityState.MASKED,
+                winners = emptyList(),
+                processedCommentsCount = 0,
+                commentsPerSecond = 0
+            )
+            CompletedRoundTransition(
+                completedItem = resolvedCompleted,
+                completedVersion = expectedVersion,
+                completedIdx = resolvedIdx,
+                winners = safeWinners,
+                processedCount = safeProcessed,
+                nextIdx = targetNextIdx,
+                nextVersion = nextVersion
+            )
+        }
 
         viewModelScope.launch {
             try {
-                repository.updateQueueItem(completedItem.id, status = QueueItemStatus.COMPLETED)
-                repository.saveCompletedRound(
-                    promptLabel = completedItem.promptLabel.ifBlank { "السؤال ${completedIdx + 1}" },
-                    revealedAnswer = completedItem.answers.joinToString(" / "),
-                    tiktokUsername = streamUser,
-                    totalParticipants = processedCount,
-                    winners = winnersSnapshot,
-                    mode = mode
-                ).onSuccess {
-                    _liveState.update { it.copy(lastRoundSavedAtMs = System.currentTimeMillis()) }
-                }
+                executeConditionalRoundCompletion(
+                    completedVersion = transition.completedVersion,
+                    nextVersion = transition.nextVersion,
+                    isCompletedStillCurrent = { isVersionPresentInQueue(transition.completedVersion) },
+                    isNextStillCurrent = {
+                        synchronized(roundTransitionLock) {
+                            transition.nextVersion.matches(_liveState.value) &&
+                                isVersionPresentInQueue(transition.nextVersion)
+                        }
+                    },
+                    saveRound = {
+                        repository.saveCompletedRound(
+                            promptLabel = transition.completedItem.promptLabel.ifBlank { "السؤال ${transition.completedIdx + 1}" },
+                            revealedAnswer = transition.completedItem.answers.joinToString(" / "),
+                            tiktokUsername = streamUser,
+                            totalParticipants = transition.processedCount,
+                            winners = transition.winners,
+                            mode = mode
+                        )
+                    },
+                    markCompleted = { version ->
+                        repository.updateQueueItem(
+                            itemId = version.id,
+                            status = QueueItemStatus.COMPLETED,
+                            expectedInstanceId = version.instanceId
+                        )
+                    },
+                    markNextActive = { version ->
+                        repository.updateQueueItem(
+                            itemId = version.id,
+                            status = QueueItemStatus.ACTIVE,
+                            expectedInstanceId = version.instanceId
+                        )
+                    },
+                    onRoundSaved = {
+                        _liveState.update { it.copy(lastRoundSavedAtMs = System.currentTimeMillis()) }
+                    }
+                )
             } finally {
                 _liveState.update { it.copy(isSavingRound = false) }
             }
         }
 
-        viewModelScope.launch {
-            repository.updateQueueItem(nextItem.id, status = QueueItemStatus.ACTIVE)
-        }
-        _messages.tryEmit("تم حفظ السؤال والانتقال إلى (${nextIdx + 1} من ${list.size})")
+        _messages.tryEmit("تم حفظ السؤال والانتقال إلى (${transition.nextIdx + 1} من ${list.size})")
     }
 
     private data class CompletedRoundTransition(
         val completedItem: QueueItem,
+        val completedVersion: QuestionVersion,
         val completedIdx: Int,
         val winners: List<MatchedWinner>,
         val processedCount: Int,
         val nextIdx: Int,
-        val nextItem: QueueItem
+        val nextVersion: QuestionVersion
     )
 
     fun selectQueueIndex(index: Int) {

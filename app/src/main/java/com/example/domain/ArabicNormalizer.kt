@@ -10,21 +10,84 @@ object ArabicNormalizer {
     private val GMAIL_LOCAL_REGEX = Regex("^[a-zA-Z0-9.+_-]{1,64}$")
     private const val MAX_NORMALIZE_LEN = 240
 
+    const val MAX_ANSWER_CODE_POINTS = 60
+    const val MAX_NORMALIZED_ANSWER_CODE_POINTS = 120
+    const val MAX_WINNER_USERNAME_CODE_POINTS = 40
+    const val MAX_WINNER_COMMENT_CODE_POINTS = 120
+
+    fun codePointCount(text: String): Int =
+        if (text.isEmpty()) 0 else text.codePointCount(0, text.length)
+
+    /**
+     * Truncates a string to at most [maxCodePoints] Unicode code points without splitting surrogate pairs.
+     */
+    fun takeCodePoints(text: String, maxCodePoints: Int): String {
+        if (maxCodePoints <= 0 || text.isEmpty()) return ""
+        val count = text.codePointCount(0, text.length)
+        if (count <= maxCodePoints) return text
+        val endOffset = text.offsetByCodePoints(0, maxCodePoints)
+        return text.substring(0, endOffset)
+    }
+
+    /**
+     * Verifies a text field against the exact policy enforced in firestore.rules:
+     * - Unicode code-point length <= [maxCodePoints]
+     * - No CR/LF or ASCII control characters
+     * - Trimmed (no leading/trailing whitespace)
+     * - Non-empty unless [allowEmpty] is true
+     */
+    fun isValidTextField(text: String, maxCodePoints: Int, allowEmpty: Boolean): Boolean {
+        if (text.isEmpty()) return allowEmpty
+        if (text.length != text.trim().length) return false
+        var cpCount = 0
+        var idx = 0
+        while (idx < text.length) {
+            val cp = text.codePointAt(idx)
+            if (cp == '\r'.code || cp == '\n'.code || cp in 0x0000..0x001F || cp == 0x007F) {
+                return false
+            }
+            cpCount++
+            if (cpCount > maxCodePoints) return false
+            idx += Character.charCount(cp)
+        }
+        return cpCount > 0 || allowEmpty
+    }
+
     /**
      * Single-pass Arabic normalizer: unifies hamza/taa marbuta/alif maqsura/digits,
-     * strips diacritics/tatweel/bidi overrides, collapses punctuation & whitespace in one allocation.
+     * strips diacritics/tatweel/bidi overrides, collapses punctuation & whitespace,
+     * and iterates by Unicode code points so surrogate pairs are never split.
      */
     fun normalize(input: String, smartArabic: Boolean = true): String {
         if (input.isEmpty()) return ""
-        val limit = minOf(input.length, MAX_NORMALIZE_LEN)
-        val sb = StringBuilder(limit)
+        val sb = StringBuilder(minOf(input.length, MAX_NORMALIZE_LEN))
         var lastWasSpace = true
+        var cpRead = 0
+        var idx = 0
 
-        for (i in 0 until limit) {
-            val raw = input[i]
-            if (isInvisibleOrBidiControl(raw)) continue
+        while (idx < input.length && cpRead < MAX_NORMALIZE_LEN) {
+            val cp = input.codePointAt(idx)
+            val charLen = Character.charCount(cp)
+            idx += charLen
+            cpRead++
 
-            val ch = raw.lowercaseChar()
+            if (isInvisibleOrBidiControlCodePoint(cp)) {
+                if (cp == '\r'.code || cp == '\n'.code || cp == '\t'.code) {
+                    if (!lastWasSpace) {
+                        sb.append(' ')
+                        lastWasSpace = true
+                    }
+                }
+                continue
+            }
+
+            if (charLen > 1) {
+                sb.appendCodePoint(cp)
+                lastWasSpace = false
+                continue
+            }
+
+            val ch = cp.toChar().lowercaseChar()
             if (smartArabic && isArabicDiacriticOrTatweel(ch)) continue
 
             val mapped: Char = if (smartArabic) {
@@ -68,20 +131,24 @@ object ArabicNormalizer {
     }
 
     /**
-     * Strips Unicode bidi-override/isolate and ASCII control characters from untrusted live comments
-     * to prevent display spoofing or UI layout corruption during broadcasts.
+     * Strips Unicode bidi-override/isolate, newlines (\r/\n), and ASCII control characters from text,
+     * trims leading/trailing whitespace, and enforces [maxLen] in Unicode code points (never UTF-16 units)
+     * so Kotlin and Firestore RE2 rules agree on emoji, surrogate pairs, and ZWJ sequences.
      */
     fun sanitizeDisplayText(raw: String, maxLen: Int = 120): String {
-        if (raw.isEmpty()) return ""
-        val limit = minOf(raw.length, maxLen)
-        val sb = StringBuilder(limit)
-        for (i in 0 until limit) {
-            val c = raw[i]
-            if (!isInvisibleOrBidiControl(c) && (c >= ' ' || c == ' ')) {
-                sb.append(c)
+        if (raw.isEmpty() || maxLen <= 0) return ""
+        val sb = StringBuilder(minOf(raw.length, maxLen * 2))
+        var idx = 0
+        while (idx < raw.length) {
+            val cp = raw.codePointAt(idx)
+            val charLen = Character.charCount(cp)
+            idx += charLen
+            if (!isInvisibleOrBidiControlCodePoint(cp) && (cp >= ' '.code || cp == ' '.code)) {
+                sb.appendCodePoint(cp)
             }
         }
-        return sb.toString().trim()
+        val trimmed = sb.toString().trim()
+        return takeCodePoints(trimmed, maxLen).trim()
     }
 
     private fun isArabicDiacriticOrTatweel(c: Char): Boolean {
@@ -93,15 +160,16 @@ object ArabicNormalizer {
             code in 0x06D6..0x06ED
     }
 
-    private fun isInvisibleOrBidiControl(c: Char): Boolean {
-        val code = c.code
-        return code in 0x0000..0x001F ||
+    private fun isInvisibleOrBidiControl(c: Char): Boolean =
+        isInvisibleOrBidiControlCodePoint(c.code)
+
+    private fun isInvisibleOrBidiControlCodePoint(code: Int): Boolean =
+        code in 0x0000..0x001F ||
             code == 0x007F ||
             code in 0x200B..0x200F || // ZWSP, ZWNJ, ZWJ, LRM, RLM
             code in 0x202A..0x202E || // LRE..RLO bidi overrides
             code in 0x2066..0x2069 || // LRI..PDI bidi isolates
             code == 0xFEFF
-    }
 
     private fun isPunctuation(c: Char): Boolean {
         val code = c.code

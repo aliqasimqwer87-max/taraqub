@@ -619,11 +619,11 @@ test("R-06: topWinners inner map shape, keys, types, and bounds enforced; rounds
     )
   );
 
-  // Arabic + newline + exact 40/120 char boundary accepted
+  // Arabic + exact 40/120 code-point boundary (no newline) accepted
   await assertSucceeds(
     aliceDb.doc(`users/${ALICE_UID}/rounds/round_arabic_boundary`).set(
       makeValidRound(ALICE_UID, created, {
-        topWinners: [{ rank: 1, username: "أ".repeat(40), comment: "س\n" + "ج".repeat(118), deltaMs: 86400000 }],
+        topWinners: [{ rank: 1, username: "أ".repeat(40), comment: "ج".repeat(120), deltaMs: 86400000 }],
       })
     )
   );
@@ -646,4 +646,103 @@ test("R-06: topWinners inner map shape, keys, types, and bounds enforced; rounds
 
   // Owner can delete own round
   await assertSucceeds(aliceDb.doc(`users/${ALICE_UID}/rounds/round_empty`).delete());
+});
+
+// --- 7. Phase 2A.1: Unified Unicode Code-Point, Newline & Whitespace Policy ---
+
+test("Phase 2A.1: RE2 Unicode code-point bounds, emoji/ZWJ, diacritics, combining, newline, and blank rules", async () => {
+  const created = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, ALICE_AUTH).firestore();
+  const family = "👨‍👩‍👧‍👦"; // 7 Unicode code points
+
+  // answers (1..60 code points, trimmed, no \r/\n)
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/answer_queue/slot_10`).set(
+      makeValidQueueItem(ALICE_UID, 10, created, { answers: ["ب".repeat(60)], normalizedAnswers: ["ب".repeat(120)] })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/answer_queue/slot_11`).set(
+      makeValidQueueItem(ALICE_UID, 11, created, { answers: ["بَ".repeat(30)], normalizedAnswers: ["e\u0301".repeat(60)] })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/answer_queue/slot_12`).set(
+      makeValidQueueItem(ALICE_UID, 12, created, { answers: ["🔥".repeat(60)], normalizedAnswers: ["🎯".repeat(120)] })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/answer_queue/slot_13`).set(
+      makeValidQueueItem(ALICE_UID, 13, created, { answers: [family.repeat(8)], normalizedAnswers: [family.repeat(17)] }) // 56 / 119 cp
+    )
+  );
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/answer_queue/slot_14`).set(
+      makeValidQueueItem(ALICE_UID, 14, created, { answers: ["أ"], normalizedAnswers: ["ا"] }) // 1 cp edge
+    )
+  );
+  for (const [idx, badAns] of [
+    [15, "ب".repeat(61)],
+    [16, "🔥".repeat(61)],
+    [17, family.repeat(9)], // 63 cp > 60
+    [18, "أ\nب"],
+    [19, "أ\rب"],
+    [20, "   "],
+    [21, " بغداد"],
+    [22, "بغداد "],
+    [23, ""],
+  ]) {
+    await assertFails(
+      aliceDb.doc(`users/${ALICE_UID}/answer_queue/slot_${idx}`).set(
+        makeValidQueueItem(ALICE_UID, idx, created, { answers: [badAns], normalizedAnswers: ["ok"] })
+      )
+    );
+  }
+  // normalizedAnswers max+1 and newline rejected
+  for (const [idx, badNorm] of [
+    [24, "ن".repeat(121)],
+    [25, "🎯".repeat(121)],
+    [26, "ن\nن"],
+    [27, "   "],
+  ]) {
+    await assertFails(
+      aliceDb.doc(`users/${ALICE_UID}/answer_queue/slot_${idx}`).set(
+        makeValidQueueItem(ALICE_UID, idx, created, { answers: ["ok"], normalizedAnswers: [badNorm] })
+      )
+    );
+  }
+
+  // topWinners: username MUST be non-empty (1..40 cp); comment MAY be empty (0..120 cp); no \r/\n, trimmed
+  await assertSucceeds(
+    aliceDb.doc(`users/${ALICE_UID}/rounds/round_u_ok`).set(
+      makeValidRound(ALICE_UID, created, {
+        topWinners: [
+          { rank: 1, username: "😀".repeat(40), comment: "", deltaMs: 10 },
+          { rank: 2, username: family.repeat(5), comment: "🎉".repeat(120), deltaMs: 20 },
+          { rank: 3, username: "e\u0301".repeat(20), comment: family.repeat(17), deltaMs: 30 },
+          { rank: 4, username: "بَ".repeat(20), comment: "س", deltaMs: 40 },
+        ],
+      })
+    )
+  );
+  for (const [id, winner] of [
+    ["u_empty", { rank: 1, username: "", comment: "", deltaMs: 10 }],
+    ["u_spaces", { rank: 1, username: "   ", comment: "", deltaMs: 10 }],
+    ["u_lead", { rank: 1, username: " ali", comment: "", deltaMs: 10 }],
+    ["u_nl", { rank: 1, username: "a\nb", comment: "", deltaMs: 10 }],
+    ["u_cr", { rank: 1, username: "a\rb", comment: "", deltaMs: 10 }],
+    ["u_emoji_41", { rank: 1, username: "😀".repeat(41), comment: "", deltaMs: 10 }],
+    ["u_zwj_42", { rank: 1, username: family.repeat(6), comment: "", deltaMs: 10 }],
+    ["c_spaces", { rank: 1, username: "ali", comment: "   ", deltaMs: 10 }],
+    ["c_trail", { rank: 1, username: "ali", comment: "ok ", deltaMs: 10 }],
+    ["c_nl", { rank: 1, username: "ali", comment: "س\nج", deltaMs: 10 }],
+    ["c_emoji_121", { rank: 1, username: "ali", comment: "🎉".repeat(121), deltaMs: 10 }],
+    ["c_zwj_126", { rank: 1, username: "ali", comment: family.repeat(18), deltaMs: 10 }],
+  ]) {
+    await assertFails(
+      aliceDb.doc(`users/${ALICE_UID}/rounds/round_${id}`).set(
+        makeValidRound(ALICE_UID, created, { topWinners: [winner] })
+      )
+    );
+  }
 });
