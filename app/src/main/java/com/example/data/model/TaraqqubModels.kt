@@ -88,6 +88,7 @@ data class QueueItem(
     val answers: List<String> = emptyList(),
     val normalizedAnswers: List<String> = emptyList(),
     val status: String = QueueItemStatus.WAITING.name,
+    val itemInstanceId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

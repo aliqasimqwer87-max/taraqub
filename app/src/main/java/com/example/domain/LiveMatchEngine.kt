@@ -9,6 +9,7 @@ import com.example.data.model.MatchedWinner
 data class MatchSnapshot(
     val generation: Long,
     val itemId: String?,
+    val itemInstanceId: String? = null,
     val hasActiveTargets: Boolean,
     val winners: List<MatchedWinner>,
     val processedCommentsCount: Int
@@ -16,12 +17,13 @@ data class MatchSnapshot(
 
 /**
  * Atomic result produced when evaluating a single comment.
- * Carries the round generation and active itemId so stale async flushes
- * can never bleed into a newer question or overwrite a reset round.
+ * Carries the round generation, active itemId, and itemInstanceId so stale async flushes
+ * can never bleed into a newer question or overwrite a reset/replaced slot round.
  */
 data class ProcessCommentResult(
     val generation: Long,
     val itemId: String?,
+    val itemInstanceId: String? = null,
     val matchedWinner: MatchedWinner?,
     val winnersSnapshot: List<MatchedWinner>?,
     val processedCommentsCount: Int
@@ -44,6 +46,7 @@ class LiveMatchEngine(
 
     private var roundGeneration: Long = 0L
     private var activeItemId: String? = null
+    private var activeItemInstanceId: String? = null
     private var roundStartNano: Long = 0L
     private var firstWinnerNano: Long? = null
     private var activeRawAnswers: List<String> = emptyList()
@@ -61,6 +64,7 @@ class LiveMatchEngine(
         startNano: Long = System.nanoTime()
     ): Long = startRound(
         itemId = null,
+        itemInstanceId = null,
         rawAnswers = rawAnswers,
         smartArabicMatch = smartArabicMatch,
         startNano = startNano
@@ -71,9 +75,24 @@ class LiveMatchEngine(
         rawAnswers: List<String>,
         smartArabicMatch: Boolean,
         startNano: Long = System.nanoTime()
+    ): Long = startRound(
+        itemId = itemId,
+        itemInstanceId = null,
+        rawAnswers = rawAnswers,
+        smartArabicMatch = smartArabicMatch,
+        startNano = startNano
+    )
+
+    fun startRound(
+        itemId: String?,
+        itemInstanceId: String?,
+        rawAnswers: List<String>,
+        smartArabicMatch: Boolean,
+        startNano: Long = System.nanoTime()
     ): Long = synchronized(lock) {
         roundGeneration++
         activeItemId = itemId
+        activeItemInstanceId = itemInstanceId?.trim()
         roundStartNano = startNano
         firstWinnerNano = null
         smartArabic = smartArabicMatch
@@ -97,6 +116,7 @@ class LiveMatchEngine(
     fun clearRound(): Long = synchronized(lock) {
         roundGeneration++
         activeItemId = null
+        activeItemInstanceId = null
         activeRawAnswers = emptyList()
         activeNormalizedTargets = emptyList()
         exactTargetMap.clear()
@@ -115,12 +135,23 @@ class LiveMatchEngine(
         itemId != null && activeItemId == itemId && activeNormalizedTargets.isNotEmpty()
     }
 
+    fun hasActiveRoundFor(itemId: String?, itemInstanceId: String?): Boolean = synchronized(lock) {
+        itemId != null &&
+            activeItemId == itemId &&
+            (activeItemInstanceId ?: "") == (itemInstanceId?.trim() ?: "") &&
+            activeNormalizedTargets.isNotEmpty()
+    }
+
     fun getCurrentGeneration(): Long = synchronized(lock) {
         roundGeneration
     }
 
     fun getActiveItemId(): String? = synchronized(lock) {
         activeItemId
+    }
+
+    fun getActiveItemInstanceId(): String? = synchronized(lock) {
+        activeItemInstanceId
     }
 
     fun getCurrentWinners(): List<MatchedWinner> = synchronized(lock) {
@@ -135,6 +166,7 @@ class LiveMatchEngine(
         MatchSnapshot(
             generation = roundGeneration,
             itemId = activeItemId,
+            itemInstanceId = activeItemInstanceId,
             hasActiveTargets = activeNormalizedTargets.isNotEmpty(),
             winners = winners.toList(),
             processedCommentsCount = totalCommentsProcessed
@@ -157,6 +189,7 @@ class LiveMatchEngine(
             return ProcessCommentResult(
                 generation = roundGeneration,
                 itemId = activeItemId,
+                itemInstanceId = activeItemInstanceId,
                 matchedWinner = null,
                 winnersSnapshot = null,
                 processedCommentsCount = totalCommentsProcessed
@@ -168,6 +201,7 @@ class LiveMatchEngine(
             return ProcessCommentResult(
                 generation = roundGeneration,
                 itemId = activeItemId,
+                itemInstanceId = activeItemInstanceId,
                 matchedWinner = null,
                 winnersSnapshot = null,
                 processedCommentsCount = totalCommentsProcessed
@@ -179,6 +213,7 @@ class LiveMatchEngine(
             return ProcessCommentResult(
                 generation = roundGeneration,
                 itemId = activeItemId,
+                itemInstanceId = activeItemInstanceId,
                 matchedWinner = null,
                 winnersSnapshot = null,
                 processedCommentsCount = totalCommentsProcessed
@@ -190,6 +225,7 @@ class LiveMatchEngine(
             return ProcessCommentResult(
                 generation = roundGeneration,
                 itemId = activeItemId,
+                itemInstanceId = activeItemInstanceId,
                 matchedWinner = null,
                 winnersSnapshot = null,
                 processedCommentsCount = totalCommentsProcessed
@@ -214,6 +250,7 @@ class LiveMatchEngine(
             return ProcessCommentResult(
                 generation = roundGeneration,
                 itemId = activeItemId,
+                itemInstanceId = activeItemInstanceId,
                 matchedWinner = null,
                 winnersSnapshot = null,
                 processedCommentsCount = totalCommentsProcessed
@@ -249,6 +286,7 @@ class LiveMatchEngine(
         ProcessCommentResult(
             generation = roundGeneration,
             itemId = activeItemId,
+            itemInstanceId = activeItemInstanceId,
             matchedWinner = winner,
             winnersSnapshot = winners.toList(),
             processedCommentsCount = totalCommentsProcessed

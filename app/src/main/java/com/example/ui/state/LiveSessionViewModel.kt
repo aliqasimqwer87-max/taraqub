@@ -44,6 +44,7 @@ data class LiveBoardState(
     val connectedUsername: String = "",
     val connectionError: String? = null,
     val activeQueueItemId: String? = null,
+    val activeQueueItemInstanceId: String? = null,
     val activeQueueIndex: Int = 0,
     val roundStarted: Boolean = false,
     val roundRunning: Boolean = false,
@@ -94,6 +95,7 @@ internal fun reconcileActiveQueueState(
 ): QueueReconcileResult {
     if (queue.isEmpty()) {
         val needsReset = state.activeQueueItemId != null ||
+            state.activeQueueItemInstanceId != null ||
             state.activeQueueIndex != 0 ||
             state.roundRunning ||
             state.roundStarted ||
@@ -105,6 +107,7 @@ internal fun reconcileActiveQueueState(
             QueueReconcileResult(
                 state = state.copy(
                     activeQueueItemId = null,
+                    activeQueueItemInstanceId = null,
                     activeQueueIndex = 0,
                     roundRunning = false,
                     roundStarted = false,
@@ -122,13 +125,35 @@ internal fun reconcileActiveQueueState(
     if (currentId != null) {
         val foundIndex = queue.indexOfFirst { it.id == currentId }
         if (foundIndex >= 0) {
-            // Active item still exists (even if shifted due to move or deletion of an earlier item)
-            val updated = if (foundIndex != state.activeQueueIndex) {
-                state.copy(activeQueueIndex = foundIndex)
-            } else {
-                state
+            val foundItem = queue[foundIndex]
+            val currentInstanceId = state.activeQueueItemInstanceId?.trim() ?: ""
+            val foundInstanceId = foundItem.itemInstanceId.trim()
+            if (currentInstanceId == foundInstanceId) {
+                // Exact same question version (even if shifted due to reorder or deletion of an earlier item)
+                val updated = if (foundIndex != state.activeQueueIndex) {
+                    state.copy(activeQueueIndex = foundIndex)
+                } else {
+                    state
+                }
+                return QueueReconcileResult(updated, QueueEngineAction.None)
             }
-            return QueueReconcileResult(updated, QueueEngineAction.None)
+
+            // Same slot_k was overwritten/replaced with a brand-new itemInstanceId:
+            // stop the round and clear winners immediately so prior results never bleed into the new question.
+            return QueueReconcileResult(
+                state = state.copy(
+                    activeQueueItemId = foundItem.id,
+                    activeQueueItemInstanceId = foundInstanceId,
+                    activeQueueIndex = foundIndex,
+                    roundRunning = false,
+                    roundStarted = false,
+                    answerVisibility = AnswerVisibilityState.MASKED,
+                    winners = emptyList(),
+                    processedCommentsCount = 0,
+                    commentsPerSecond = 0
+                ),
+                action = QueueEngineAction.BindFreshRound(foundItem)
+            )
         }
 
         // Active item was deleted (or queue replaced): stop and clear so winners never bleed across questions
@@ -137,6 +162,7 @@ internal fun reconcileActiveQueueState(
         return QueueReconcileResult(
             state = state.copy(
                 activeQueueItemId = replacement.id,
+                activeQueueItemInstanceId = replacement.itemInstanceId.trim(),
                 activeQueueIndex = replacementIdx,
                 roundRunning = false,
                 roundStarted = false,
@@ -155,6 +181,7 @@ internal fun reconcileActiveQueueState(
     return QueueReconcileResult(
         state = state.copy(
             activeQueueItemId = initialItem.id,
+            activeQueueItemInstanceId = initialItem.itemInstanceId.trim(),
             activeQueueIndex = safeIdx,
             roundStarted = false,
             roundRunning = false,
@@ -325,6 +352,7 @@ class LiveSessionViewModel(
                             is QueueEngineAction.BindFreshRound -> {
                                 activeRoundGeneration = matchEngine.startRound(
                                     itemId = action.item.id,
+                                    itemInstanceId = action.item.itemInstanceId.trim(),
                                     rawAnswers = action.item.answers,
                                     smartArabicMatch = smartArabic
                                 )
@@ -401,9 +429,10 @@ class LiveSessionViewModel(
                         } else if (
                             !current.roundRunning ||
                             result.generation != activeRoundGeneration ||
-                            (result.itemId != null && result.itemId != current.activeQueueItemId)
+                            (result.itemId != null && result.itemId != current.activeQueueItemId) ||
+                            (result.itemId != null && (result.itemInstanceId ?: "") != (current.activeQueueItemInstanceId?.trim() ?: ""))
                         ) {
-                            // Stale evaluation from before pause/reset/question switch — discard safely
+                            // Stale evaluation from before pause/reset/question switch/slot replace — discard safely
                             current
                         } else {
                             current.copy(
@@ -522,15 +551,18 @@ class LiveSessionViewModel(
         val list = currentQueueItems()
         val idx = list.indexOfFirst { it.id == item.id }.takeIf { it >= 0 } ?: 0
         val smartArabic = currentProfile().smartArabicMatch
+        val instanceId = item.itemInstanceId.trim()
         synchronized(roundTransitionLock) {
             activeRoundGeneration = matchEngine.startRound(
                 itemId = item.id,
+                itemInstanceId = instanceId,
                 rawAnswers = item.answers,
                 smartArabicMatch = smartArabic
             )
             _liveState.update {
                 it.copy(
                     activeQueueItemId = item.id,
+                    activeQueueItemInstanceId = instanceId,
                     activeQueueIndex = idx,
                     roundStarted = running,
                     roundRunning = running,
@@ -550,7 +582,8 @@ class LiveSessionViewModel(
 
     /**
      * Starts a fresh round if the active question has not started yet,
-     * OR resumes a paused round for the exact same question WITHOUT wiping winners or counters.
+     * OR resumes a paused round for the exact same question VERSION (id + itemInstanceId)
+     * WITHOUT wiping winners or counters.
      */
     fun startOrResumeRound() {
         val active = currentActiveItem()
@@ -560,7 +593,12 @@ class LiveSessionViewModel(
         }
         val canResume = synchronized(roundTransitionLock) {
             val state = _liveState.value
-            if (state.roundStarted && matchEngine.hasActiveRoundFor(active.id)) {
+            val activeInstance = active.itemInstanceId.trim()
+            if (
+                state.roundStarted &&
+                (state.activeQueueItemInstanceId?.trim() ?: "") == activeInstance &&
+                matchEngine.hasActiveRoundFor(active.id, activeInstance)
+            ) {
                 _liveState.update { it.copy(roundRunning = true) }
                 true
             } else {
@@ -589,14 +627,17 @@ class LiveSessionViewModel(
         synchronized(roundTransitionLock) {
             if (active != null) {
                 val idx = list.indexOfFirst { it.id == active.id }.takeIf { it >= 0 } ?: 0
+                val instanceId = active.itemInstanceId.trim()
                 activeRoundGeneration = matchEngine.startRound(
                     itemId = active.id,
+                    itemInstanceId = instanceId,
                     rawAnswers = active.answers,
                     smartArabicMatch = smartArabic
                 )
                 _liveState.update {
                     it.copy(
                         activeQueueItemId = active.id,
+                        activeQueueItemInstanceId = instanceId,
                         activeQueueIndex = idx,
                         roundStarted = it.roundRunning,
                         answerVisibility = AnswerVisibilityState.MASKED,
@@ -610,6 +651,7 @@ class LiveSessionViewModel(
                 _liveState.update {
                     it.copy(
                         activeQueueItemId = null,
+                        activeQueueItemInstanceId = null,
                         activeQueueIndex = 0,
                         roundStarted = false,
                         roundRunning = false,
@@ -663,16 +705,19 @@ class LiveSessionViewModel(
                     ?: currentActiveItem()
                     ?: return
                 val resolvedIdx = list.indexOfFirst { it.id == resolvedCompleted.id }.coerceAtLeast(0)
-                val sameQuestion = snapshot.itemId == null || snapshot.itemId == resolvedCompleted.id
+                val sameQuestion = (snapshot.itemId == null || snapshot.itemId == resolvedCompleted.id) &&
+                    (snapshot.itemInstanceId ?: "") == resolvedCompleted.itemInstanceId.trim()
                 val safeWinners = if (sameQuestion) snapshot.winners else emptyList()
                 val safeProcessed = if (sameQuestion) snapshot.processedCommentsCount else 0
 
                 val targetNextIdx = if (resolvedIdx + 1 < list.size) resolvedIdx + 1 else 0
                 val targetNextItem = list[targetNextIdx]
+                val nextInstanceId = targetNextItem.itemInstanceId.trim()
                 val wasRunning = _liveState.value.roundRunning
 
                 activeRoundGeneration = matchEngine.startRound(
                     itemId = targetNextItem.id,
+                    itemInstanceId = nextInstanceId,
                     rawAnswers = targetNextItem.answers,
                     smartArabicMatch = smartArabic
                 )
@@ -680,6 +725,7 @@ class LiveSessionViewModel(
                     it.copy(
                         isSavingRound = true,
                         activeQueueItemId = targetNextItem.id,
+                        activeQueueItemInstanceId = nextInstanceId,
                         activeQueueIndex = targetNextIdx,
                         roundStarted = wasRunning,
                         roundRunning = wasRunning,
@@ -738,19 +784,25 @@ class LiveSessionViewModel(
         val item = list[index]
         val smartArabic = currentProfile().smartArabicMatch
         synchronized(roundTransitionLock) {
-            if (item.id == _liveState.value.activeQueueItemId) {
-                // Selecting the already-active question must not wipe its winners or counters
+            val instanceId = item.itemInstanceId.trim()
+            if (
+                item.id == _liveState.value.activeQueueItemId &&
+                instanceId == (_liveState.value.activeQueueItemInstanceId?.trim() ?: "")
+            ) {
+                // Selecting the exact already-active question version must not wipe its winners or counters
                 _liveState.update { it.copy(activeQueueIndex = index) }
                 return
             }
             activeRoundGeneration = matchEngine.startRound(
                 itemId = item.id,
+                itemInstanceId = instanceId,
                 rawAnswers = item.answers,
                 smartArabicMatch = smartArabic
             )
             _liveState.update {
                 it.copy(
                     activeQueueItemId = item.id,
+                    activeQueueItemInstanceId = instanceId,
                     activeQueueIndex = index,
                     roundStarted = it.roundRunning,
                     answerVisibility = AnswerVisibilityState.MASKED,
@@ -789,6 +841,13 @@ class LiveSessionViewModel(
             return
         }
         val smart = currentProfile().smartArabicMatch
+        val (preReplaceItemId, preReplaceInstanceId, preReplaceGen) = synchronized(roundTransitionLock) {
+            Triple(
+                _liveState.value.activeQueueItemId,
+                _liveState.value.activeQueueItemInstanceId?.trim() ?: "",
+                activeRoundGeneration
+            )
+        }
         viewModelScope.launch {
             repository.addBulkQueueItems(
                 entries = parsed,
@@ -797,17 +856,27 @@ class LiveSessionViewModel(
             ).onSuccess { count ->
                 if (replaceExisting) {
                     synchronized(roundTransitionLock) {
-                        activeRoundGeneration = matchEngine.clearRound()
-                        _liveState.update {
-                            it.copy(
-                                activeQueueItemId = null,
-                                activeQueueIndex = 0,
-                                roundStarted = false,
-                                roundRunning = false,
-                                winners = emptyList(),
-                                processedCommentsCount = 0,
-                                commentsPerSecond = 0
-                            )
+                        val currentGenAtSuccess = activeRoundGeneration
+                        val currentId = _liveState.value.activeQueueItemId
+                        // If snapshot reconciliation already bound a replacement question, do not clear it again;
+                        // otherwise clear the pre-replacement round cleanly.
+                        if (currentId == null || currentId == preReplaceItemId &&
+                            (_liveState.value.activeQueueItemInstanceId?.trim() ?: "") == preReplaceInstanceId &&
+                            currentGenAtSuccess == preReplaceGen
+                        ) {
+                            activeRoundGeneration = matchEngine.clearRound()
+                            _liveState.update {
+                                it.copy(
+                                    activeQueueItemId = null,
+                                    activeQueueItemInstanceId = null,
+                                    activeQueueIndex = 0,
+                                    roundStarted = false,
+                                    roundRunning = false,
+                                    winners = emptyList(),
+                                    processedCommentsCount = 0,
+                                    commentsPerSecond = 0
+                                )
+                            }
                         }
                     }
                 }
@@ -866,9 +935,13 @@ class LiveSessionViewModel(
         }
         val smart = currentProfile().smartArabicMatch
         synchronized(roundTransitionLock) {
-            if (_liveState.value.activeQueueItemId == item.id) {
+            if (
+                _liveState.value.activeQueueItemId == item.id &&
+                (_liveState.value.activeQueueItemInstanceId?.trim() ?: "") == item.itemInstanceId.trim()
+            ) {
                 activeRoundGeneration = matchEngine.startRound(
                     itemId = item.id,
+                    itemInstanceId = item.itemInstanceId.trim(),
                     rawAnswers = answers,
                     smartArabicMatch = smart
                 )
@@ -958,12 +1031,20 @@ class LiveSessionViewModel(
             developerTiktokUrl.trim()
         }
 
+        if (cleanWss.length > 240) {
+            _messages.tryEmit("طول قائمة روابط الخوادم يتجاوز الحد المسموح (240 حرفاً) — اختصر القائمة دون حذف أي جزء تلقائياً")
+            return
+        }
         if (cleanWss.isNotEmpty()) {
             val tokens = cleanWss.split(",", ";", "\n", " ").map { it.trim() }.filter { it.isNotEmpty() }
             if (tokens.any { !ArabicNormalizer.isValidWssUrl(it) }) {
                 _messages.tryEmit("يجب أن تبدأ جميع روابط الخوادم بـ wss:// أو اترك الحقل فارغاً للتلقائي")
                 return
             }
+        }
+        if (cleanDevUrl.length > 200) {
+            _messages.tryEmit("رابط صفحة تيك توك طويل جداً (الحد الأقصى 200 حرف)")
+            return
         }
         if (!ArabicNormalizer.isValidHttpsUrl(cleanDevUrl)) {
             _messages.tryEmit("رابط صفحة تيك توك يجب أن يبدأ بـ https:// فقط")
@@ -982,8 +1063,8 @@ class LiveSessionViewModel(
             repository.updateProfileSettings(
                 mapOf(
                     "tiktokUsername" to cleanUser.take(40),
-                    "wssBridgeUrl" to cleanWss.take(240),
-                    "developerTiktokUrl" to cleanDevUrl.take(200)
+                    "wssBridgeUrl" to cleanWss,
+                    "developerTiktokUrl" to cleanDevUrl
                 )
             ).onSuccess {
                 _messages.tryEmit("تم حفظ الإعدادات بنجاح")
@@ -1021,6 +1102,7 @@ class LiveSessionViewModel(
             _liveState.update {
                 it.copy(
                     activeQueueItemId = null,
+                    activeQueueItemInstanceId = null,
                     roundRunning = false,
                     roundStarted = false,
                     winners = emptyList(),

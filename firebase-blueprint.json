@@ -6,35 +6,36 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
-        "displayName": { "type": "string", "description": "Host display name" },
-        "email": { "type": "string", "description": "Normalized Gmail address" },
-        "tiktokUsername": { "type": "string", "description": "Target TikTok Live username without @" },
-        "developerTiktokUrl": { "type": "string", "description": "Optional HTTPS TikTok contact URL" },
-        "wssBridgeUrl": { "type": "string", "description": "Optional secure WSS WebSocket bridge URL" },
+        "displayName": { "type": "string", "description": "Host display name (1..80 chars)" },
+        "email": { "type": "string", "description": "Verified lowercase Gmail address matching auth token on create; immutable in normal updates (one-time self-heal allowed from legacy normalized email to exact token email)" },
+        "tiktokUsername": { "type": "string", "description": "Target TikTok Live username without @ (<=40 chars)" },
+        "developerTiktokUrl": { "type": "string", "description": "Optional HTTPS contact URL (<=200 chars; host requires dot and forbids @/private IPs; path allows /@username)" },
+        "wssBridgeUrl": { "type": "string", "description": "Optional list of WSS WebSocket relay URLs (<=240 chars) separated by comma, semicolon, space, or newline; each token must be valid wss:// with non-private dotted host and no userinfo" },
         "showAvatars": { "type": "boolean", "description": "Show cached viewer profile images in winner list" },
-        "autoAdvanceQueue": { "type": "boolean", "description": "Automatically advance to next queued answer after reveal" },
+        "autoAdvanceQueue": { "type": "boolean", "description": "Stored toggle shown in Settings UI; currently not wired to automatic round advancement in LiveSessionViewModel" },
         "smartArabicMatch": { "type": "boolean", "description": "Enable Arabic text normalization for matching" },
         "privacyMaskInQueue": { "type": "boolean", "description": "Mask queued answer text by default for live broadcast safety" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
       },
-      "required": ["userId", "displayName", "showAvatars", "autoAdvanceQueue", "smartArabicMatch", "privacyMaskInQueue", "createdAt", "updatedAt"]
+      "required": ["userId", "displayName", "email", "showAvatars", "autoAdvanceQueue", "smartArabicMatch", "privacyMaskInQueue", "createdAt", "updatedAt"]
     },
     "QueueItem": {
       "title": "QueueItem",
-      "description": "Single answer entry in the host's 40-item broadcast queue",
+      "description": "Single answer entry stored in deterministic slot_0..slot_39 documents (legacy random-ID docs remain readable/updatable/deletable for lazy migration)",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
-        "orderIndex": { "type": "integer", "description": "Queue position from 0 to 39" },
-        "promptLabel": { "type": "string", "description": "Safe question or round title shown on broadcast" },
-        "answers": { "type": "array", "description": "1 to 10 accepted raw answers for this round" },
-        "normalizedAnswers": { "type": "array", "description": "Pre-normalized Arabic answer keys for instant matching" },
+        "orderIndex": { "type": "integer", "description": "Display queue position from 0 to 39 (independent from document slot ID)" },
+        "promptLabel": { "type": "string", "description": "Safe question or round title shown on broadcast (<=100 chars)" },
+        "answers": { "type": "array", "description": "1 to 10 non-empty raw answer strings (each <=60 chars)" },
+        "normalizedAnswers": { "type": "array", "description": "1 to 10 non-empty normalized answer strings (each <=120 chars; size must match answers)" },
         "status": { "type": "string", "enum": ["WAITING", "ACTIVE", "REVEALED", "COMPLETED"], "description": "Lifecycle state of the queued answer" },
+        "itemInstanceId": { "type": "string", "description": "Unique per-question-version ID (1..64 chars, [a-zA-Z0-9_-]); required on create and must rotate when an occupied slot_k is replaced; preserved on reorder/edit; optional only for legacy docs" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
       },
-      "required": ["userId", "orderIndex", "promptLabel", "answers", "normalizedAnswers", "status", "createdAt", "updatedAt"]
+      "required": ["userId", "orderIndex", "promptLabel", "answers", "normalizedAnswers", "status", "itemInstanceId", "createdAt", "updatedAt"]
     },
     "RoundHistory": {
       "title": "RoundHistory",
@@ -42,11 +43,11 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
-        "promptLabel": { "type": "string", "description": "Safe round label" },
-        "revealedAnswer": { "type": "string", "description": "Revealed answer string for the completed round" },
-        "tiktokUsername": { "type": "string", "description": "Stream username" },
-        "totalParticipants": { "type": "integer", "description": "Total matched answers recorded" },
-        "topWinners": { "type": "array", "description": "Up to 10 winner summary records" },
+        "promptLabel": { "type": "string", "description": "Safe round label (<=100 chars)" },
+        "revealedAnswer": { "type": "string", "description": "1..200 chars; production client currently writes placeholder '—' for broadcast privacy while retaining 1..200 compatibility for historical rounds" },
+        "tiktokUsername": { "type": "string", "description": "Stream username (<=40 chars)" },
+        "totalParticipants": { "type": "integer", "description": "Total matched answers recorded (0..1000000)" },
+        "topWinners": { "type": "array", "description": "Up to 10 winner maps, each requiring ONLY keys: rank (int 1..10), username (string <=40), comment (string <=120), deltaMs (int 0..86400000)" },
         "mode": { "type": "string", "enum": ["LIVE", "SIMULATION"], "description": "Whether round ran on live stream or local simulator" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" }
       },
@@ -60,7 +61,7 @@
     },
     "/users/{userId}/answer_queue/{itemId}": {
       "schema": { "$ref": "QueueItem" },
-      "description": "Host's ordered queue of up to 40 broadcast-protected answers"
+      "description": "Host's ordered queue using deterministic slot_0..slot_39 document IDs for new writes (independent of orderIndex)"
     },
     "/users/{userId}/rounds/{roundId}": {
       "schema": { "$ref": "RoundHistory" },

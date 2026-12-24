@@ -11,11 +11,13 @@ import com.example.data.model.UserProfile
 import com.example.domain.ArabicNormalizer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Transaction
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +26,73 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+internal data class MigrationPlan(
+    val migratedCount: Int,
+    val overflowLegacyCount: Int
+)
+
+/**
+ * Pure slot/order allocation helpers for the 40-slot broadcast queue (slot_0 .. slot_39).
+ * Document slot ID bounds total new storage to exactly 40 documents while staying
+ * decoupled from display orderIndex so reordering preserves active question identity.
+ */
+internal object QueueSlotAllocator {
+    const val MAX_SLOTS = 40
+    private val SLOT_ID_REGEX = Regex("^slot_([0-9]|[1-3][0-9])$")
+
+    fun isValidSlotId(id: String): Boolean = SLOT_ID_REGEX.matches(id)
+
+    fun slotDocId(slot: Int): String {
+        require(slot in 0 until MAX_SLOTS) { "رقم الخانة خارج النطاق (0..39)" }
+        return "slot_$slot"
+    }
+
+    fun generateInstanceId(avoid: String? = null): String {
+        var candidate: String
+        do {
+            candidate = "inst_" + UUID.randomUUID().toString().replace("-", "").take(24)
+        } while (avoid != null && candidate == avoid)
+        return candidate
+    }
+
+    fun nextFreeSlot(occupiedSlotIds: Set<String>): Int? =
+        (0 until MAX_SLOTS).firstOrNull { slotDocId(it) !in occupiedSlotIds }
+
+    fun nextFreeOrderIndex(usedOrderIndices: Set<Int>): Int? =
+        (0 until MAX_SLOTS).firstOrNull { it !in usedOrderIndices }
+
+    fun freeOrderIndices(usedOrderIndices: Set<Int>): List<Int> =
+        (0 until MAX_SLOTS).filter { it !in usedOrderIndices }
+
+    /**
+     * Pure testable lazy-migration orchestrator.
+     * Moves one legacy random-ID item at a time using the caller's atomic (set slot + delete legacy) move.
+     * Stops immediately without deleting anything if all 40 slots are occupied (overflow preservation).
+     */
+    suspend fun migrateLegacyItems(
+        legacyIds: List<String>,
+        moveOneAtomically: suspend (legacyId: String) -> LegacyMoveResult
+    ): MigrationPlan {
+        var migrated = 0
+        var overflow = 0
+        for (legacyId in legacyIds) {
+            when (moveOneAtomically(legacyId)) {
+                LegacyMoveResult.MOVED -> migrated++
+                LegacyMoveResult.ALREADY_GONE -> Unit
+                LegacyMoveResult.NO_FREE_SLOT -> overflow++
+            }
+        }
+        return MigrationPlan(migratedCount = migrated, overflowLegacyCount = overflow)
+    }
+
+    enum class LegacyMoveResult {
+        MOVED,
+        ALREADY_GONE,
+        NO_FREE_SLOT
+    }
+}
 
 /**
  * Per-user authenticated Firestore repository targeting the provisioned named database ID.
@@ -46,6 +115,12 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
     private fun userDoc(uid: String) = db.collection("users").document(uid)
     private fun queueCollection(uid: String) = userDoc(uid).collection("answer_queue")
     private fun roundsCollection(uid: String) = userDoc(uid).collection("rounds")
+
+    private fun allSlotRefs(uid: String): List<DocumentReference> =
+        (0 until QueueSlotAllocator.MAX_SLOTS).map { queueCollection(uid).document(QueueSlotAllocator.slotDocId(it)) }
+
+    private fun readAllSlots(tx: Transaction, uid: String): List<DocumentSnapshot> =
+        allSlotRefs(uid).map { tx.get(it) }
 
     fun observeProfile(): Flow<UserProfile?> = flow {
         val uid = requireUserId()
@@ -103,16 +178,23 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val ref = userDoc(uid)
             path = ref.path
+            // Prefer authoritative Auth email verbatim in lowercase (preserving dots and +alias)
+            val rawEmail = auth.currentUser?.email?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+                ?: email.trim().lowercase()
+            val gmailValidation = ArabicNormalizer.validateAndNormalizeGmail(rawEmail)
+            if (gmailValidation.isFailure) {
+                return Result.failure(gmailValidation.exceptionOrNull() ?: IllegalArgumentException("بريد غير صالح"))
+            }
+            val exactLowerEmail = rawEmail.take(120)
+
             val existing = ref.get().await()
             if (!existing.exists()) {
                 val cleanName = ArabicNormalizer.sanitizeDisplayText(displayName, 80).ifBlank { "مضيف ترقب" }
-                val cleanEmail = ArabicNormalizer.validateAndNormalizeGmail(email)
-                    .getOrDefault(email.trim().lowercase().take(120))
                 val cleanTiktok = ArabicNormalizer.sanitizeTikTokUsername(initialTiktokUsername).take(40)
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to cleanName,
-                    "email" to cleanEmail,
+                    "email" to exactLowerEmail,
                     "tiktokUsername" to cleanTiktok,
                     "developerTiktokUrl" to UserProfile.DEFAULT_DEV_TIKTOK_URL,
                     "wssBridgeUrl" to "",
@@ -125,6 +207,23 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
                 )
                 ref.set(payload).await()
             } else {
+                // One-time self-healing upgrade for legacy normalized emails (separate from normal settings updates)
+                val existingEmail = existing.getString("email").orEmpty().trim().lowercase()
+                if (existingEmail != exactLowerEmail) {
+                    try {
+                        ref.update(
+                            mapOf(
+                                "email" to exactLowerEmail,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Non-fatal: normal settings updates remain valid via rules even with legacy email
+                    }
+                }
+
                 val updates = mutableMapOf<String, Any>()
                 if (initialTiktokUsername.isNotBlank()) {
                     updates["tiktokUsername"] = ArabicNormalizer.sanitizeTikTokUsername(initialTiktokUsername).take(40)
@@ -153,8 +252,9 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val ref = userDoc(uid)
             path = ref.path
+            // email is strictly immutable via normal settings updates
             val allowedKeys = setOf(
-                "displayName", "email", "tiktokUsername", "developerTiktokUrl",
+                "displayName", "tiktokUsername", "developerTiktokUrl",
                 "wssBridgeUrl", "showAvatars", "autoAdvanceQueue",
                 "smartArabicMatch", "privacyMaskInQueue"
             )
@@ -170,6 +270,104 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    /**
+     * Lazy, idempotent migration of legacy random-ID queue items into deterministic slot_0..slot_39.
+     * Note: Android Firestore Transaction API only supports Transaction.get(DocumentReference)
+     * (no Transaction.get(Query)), so legacy IDs are discovered outside the transaction and each
+     * item's (set slot_k + delete legacyRef) is executed atomically inside its own runTransaction.
+     * Overflow items beyond 40 slots are NEVER deleted automatically.
+     */
+    internal suspend fun migrateLegacyQueueIfNeeded(uid: String = requireUserId()): Result<MigrationPlan> {
+        val path = "users/$uid/answer_queue"
+        return try {
+            val snapshot = queueCollection(uid).get().await()
+            val legacyIds = snapshot.documents
+                .map { it.id }
+                .filter { !QueueSlotAllocator.isValidSlotId(it) }
+            if (legacyIds.isEmpty()) {
+                return Result.success(MigrationPlan(migratedCount = 0, overflowLegacyCount = 0))
+            }
+
+            val plan = QueueSlotAllocator.migrateLegacyItems(legacyIds) { legacyId ->
+                val legacyRef = queueCollection(uid).document(legacyId)
+                db.runTransaction { tx ->
+                    // All reads MUST happen before any writes inside a Firestore transaction
+                    val slotSnaps = readAllSlots(tx, uid)
+                    val legacySnap = tx.get(legacyRef)
+                    if (!legacySnap.exists()) {
+                        return@runTransaction QueueSlotAllocator.LegacyMoveResult.ALREADY_GONE
+                    }
+
+                    val occupiedSlotIds = HashSet<String>()
+                    val usedOrders = HashSet<Int>()
+                    for (snap in slotSnaps) {
+                        if (snap.exists()) {
+                            occupiedSlotIds.add(snap.id)
+                            snap.getLong("orderIndex")?.toInt()?.takeIf { it in 0 until QueueSlotAllocator.MAX_SLOTS }
+                                ?.let { usedOrders.add(it) }
+                        }
+                    }
+
+                    val freeSlot = QueueSlotAllocator.nextFreeSlot(occupiedSlotIds)
+                        ?: return@runTransaction QueueSlotAllocator.LegacyMoveResult.NO_FREE_SLOT
+
+                    val rawAnswers = (legacySnap.get("answers") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        ?.map { it.trim().take(60) }
+                        ?.filter { it.isNotEmpty() }
+                        ?.distinct()
+                        ?.take(10)
+                        .orEmpty()
+                    val safeAnswers = if (rawAnswers.isNotEmpty()) rawAnswers else listOf("—")
+                    val rawNormalized = (legacySnap.get("normalizedAnswers") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        ?.map { it.trim().take(120) }
+                        ?.filter { it.isNotEmpty() }
+                        ?.take(10)
+                        .orEmpty()
+                    val safeNormalized = if (rawNormalized.size == safeAnswers.size) {
+                        rawNormalized
+                    } else {
+                        safeAnswers.map { ArabicNormalizer.normalize(it, true).ifEmpty { it.lowercase() }.take(120) }
+                    }
+                    val desiredOrder = legacySnap.getLong("orderIndex")?.toInt()
+                    val finalOrder = if (desiredOrder != null && desiredOrder in 0 until QueueSlotAllocator.MAX_SLOTS && desiredOrder !in usedOrders) {
+                        desiredOrder
+                    } else {
+                        QueueSlotAllocator.nextFreeOrderIndex(usedOrders) ?: freeSlot
+                    }
+                    val rawStatus = legacySnap.getString("status")
+                    val safeStatus = QueueItemStatus.fromRaw(rawStatus).name
+                    val safePrompt = legacySnap.getString("promptLabel")?.trim()?.take(100) ?: "السؤال ${finalOrder + 1}"
+
+                    val targetRef = queueCollection(uid).document(QueueSlotAllocator.slotDocId(freeSlot))
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "orderIndex" to finalOrder.toLong(),
+                        "promptLabel" to safePrompt,
+                        "answers" to safeAnswers,
+                        "normalizedAnswers" to safeNormalized,
+                        "status" to safeStatus,
+                        "itemInstanceId" to QueueSlotAllocator.generateInstanceId(
+                            avoid = legacySnap.getString("itemInstanceId")
+                        ),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    tx.set(targetRef, payload)
+                    tx.delete(legacyRef)
+                    QueueSlotAllocator.LegacyMoveResult.MOVED
+                }.await()
+            }
+            Result.success(plan)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun addQueueItem(
         orderIndex: Int,
         promptLabel: String,
@@ -179,25 +377,93 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/answer_queue"
         return try {
             val uid = requireUserId()
-            require(orderIndex in 0..39) { "الحد الأقصى للطابور هو 40 إجابة" }
-            val cleanAnswers = answers.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(10)
+            require(orderIndex in 0 until QueueSlotAllocator.MAX_SLOTS) { "الحد الأقصى للطابور هو 40 إجابة" }
+            val cleanAnswers = answers.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct().take(10)
             require(cleanAnswers.isNotEmpty()) { "أدخل كلمة أو إجابة واحدة على الأقل" }
-            val normalized = cleanAnswers.map { ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() } }
+            val normalized = cleanAnswers.map {
+                ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
+            }
 
-            val docRef = queueCollection(uid).document()
-            path = docRef.path
-            val payload = mapOf(
-                "userId" to uid,
-                "orderIndex" to orderIndex.toLong(),
-                "promptLabel" to promptLabel.trim().take(100),
-                "answers" to cleanAnswers,
-                "normalizedAnswers" to normalized,
-                "status" to QueueItemStatus.WAITING.name,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-            Result.success(docRef.id)
+            // Migrate legacy items first if any exist; surface overflow cleanly without deleting data
+            val migration = migrateLegacyQueueIfNeeded(uid).getOrThrow()
+            if (migration.overflowLegacyCount > 0) {
+                throw IllegalStateException(
+                    "يحتوي الطابور على ${migration.overflowLegacyCount} سؤال قديم فوق الحد (40) — احذف الفائض أو اختر استبدال الطابور"
+                )
+            }
+
+            // Re-check for any legacy docs created outside rules (defensive guard before transaction)
+            val preSnap = queueCollection(uid).get().await()
+            val survivingLegacyIds = preSnap.documents
+                .map { it.id }
+                .filter { !QueueSlotAllocator.isValidSlotId(it) }
+            if (survivingLegacyIds.size > QueueSlotAllocator.MAX_SLOTS) {
+                throw IllegalStateException(
+                    "تجاوز الطابور 40 سؤالاً بسبب عناصر قديمة — احذف الفائض أو اختر استبدال الطابور"
+                )
+            }
+            val legacyRefs = survivingLegacyIds.map { queueCollection(uid).document(it) }
+
+            val allocatedDocId = db.runTransaction { tx ->
+                val slotSnaps = readAllSlots(tx, uid)
+                val legacySnaps = legacyRefs.map { tx.get(it) }
+
+                val occupiedSlotIds = HashSet<String>()
+                val usedOrders = HashSet<Int>()
+                for (snap in slotSnaps) {
+                    if (snap.exists()) {
+                        occupiedSlotIds.add(snap.id)
+                        snap.getLong("orderIndex")?.toInt()?.takeIf { it in 0 until QueueSlotAllocator.MAX_SLOTS }
+                            ?.let { usedOrders.add(it) }
+                    }
+                }
+                var survivingLegacyCount = 0
+                for (snap in legacySnaps) {
+                    if (snap.exists()) {
+                        survivingLegacyCount++
+                        snap.getLong("orderIndex")?.toInt()?.takeIf { it in 0 until QueueSlotAllocator.MAX_SLOTS }
+                            ?.let { usedOrders.add(it) }
+                    }
+                }
+
+                if (occupiedSlotIds.size + survivingLegacyCount >= QueueSlotAllocator.MAX_SLOTS) {
+                    throw IllegalStateException(
+                        if (survivingLegacyCount > 0) {
+                            "الطابور يحتوي عناصر قديمة وصلت للحد الأقصى (40) — احذف الفائض أو اختر استبدال الطابور"
+                        } else {
+                            "وصل الطابور للحد الأقصى (40 سؤالاً)"
+                        }
+                    )
+                }
+
+                val targetSlot = QueueSlotAllocator.nextFreeSlot(occupiedSlotIds)
+                    ?: throw IllegalStateException("وصل الطابور للحد الأقصى (40 سؤالاً)")
+                val targetOrder = if (orderIndex !in usedOrders) {
+                    orderIndex
+                } else {
+                    QueueSlotAllocator.nextFreeOrderIndex(usedOrders)
+                        ?: throw IllegalStateException("وصل الطابور للحد الأقصى (40 سؤالاً)")
+                }
+
+                val docId = QueueSlotAllocator.slotDocId(targetSlot)
+                val docRef = queueCollection(uid).document(docId)
+                val payload = mapOf(
+                    "userId" to uid,
+                    "orderIndex" to targetOrder.toLong(),
+                    "promptLabel" to promptLabel.trim().take(100),
+                    "answers" to cleanAnswers,
+                    "normalizedAnswers" to normalized,
+                    "status" to QueueItemStatus.WAITING.name,
+                    "itemInstanceId" to QueueSlotAllocator.generateInstanceId(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.set(docRef, payload)
+                docId
+            }.await()
+
+            path = queueCollection(uid).document(allocatedDocId).path
+            Result.success(allocatedDocId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -207,8 +473,9 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
     }
 
     /**
-     * Atomically distributes up to 40 answer entries across numbered questions (السؤال 1 .. السؤال 40)
-     * in a single Firestore batch write complying with existing security rules.
+     * Atomically distributes up to 40 answer entries across deterministic slots (slot_0..slot_39)
+     * inside runTransaction, rotating itemInstanceId on every replaced/new question so
+     * LiveMatchEngine and reconcileActiveQueueState always detect slot reuse safely.
      */
     suspend fun addBulkQueueItems(
         entries: List<List<String>>,
@@ -220,54 +487,155 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             require(entries.isNotEmpty()) { "أدخل كلمة واحدة على الأقل" }
 
-            val existingSnap = queueCollection(uid).get().await()
-            val batch = db.batch()
-            val occupied = mutableSetOf<Int>()
-
-            if (replaceExisting) {
-                existingSnap.documents.forEach { batch.delete(it.reference) }
-            } else {
-                existingSnap.documents.forEach { doc ->
-                    val idx = doc.getLong("orderIndex")?.toInt()
-                    if (idx != null && idx in 0..39) occupied.add(idx)
-                }
-            }
-
-            val freeSlots = (0..39).filter { it !in occupied }
-            var createdCount = 0
-
-            for (entry in entries) {
-                if (createdCount >= freeSlots.size) break
-                val cleanAnswers = entry
-                    .map { it.trim() }
+            val cleanedEntries = entries.mapNotNull { entry ->
+                val clean = entry
+                    .map { it.trim().take(60) }
                     .filter { it.isNotEmpty() }
                     .distinct()
                     .take(10)
-                if (cleanAnswers.isEmpty()) continue
-
-                val slot = freeSlots[createdCount]
-                val normalized = cleanAnswers.map {
-                    ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }
-                }
-                val docRef = queueCollection(uid).document()
-                path = docRef.path
-                val payload = mapOf(
-                    "userId" to uid,
-                    "orderIndex" to slot.toLong(),
-                    "promptLabel" to "السؤال ${slot + 1}",
-                    "answers" to cleanAnswers,
-                    "normalizedAnswers" to normalized,
-                    "status" to QueueItemStatus.WAITING.name,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                batch.set(docRef, payload)
-                createdCount++
+                clean.ifEmpty { null }
             }
+            require(cleanedEntries.isNotEmpty()) { "أدخل كلمة واحدة على الأقل" }
 
-            require(createdCount > 0) { "الطابور ممتلئ (40 سؤالاً) — اختر استبدال الطابور" }
-            batch.commit().await()
-            Result.success(createdCount)
+            if (replaceExisting) {
+                val existingSnap = queueCollection(uid).get().await()
+                val legacyIds = existingSnap.documents
+                    .map { it.id }
+                    .filter { !QueueSlotAllocator.isValidSlotId(it) }
+
+                // If an extreme legacy dataset exceeds transaction write comfort, reject safely without partial wipe
+                if (legacyIds.size > 400) {
+                    throw IllegalStateException("عدد العناصر القديمة كبير جداً للاستبدال الدفعي — احذفها أولاً على دفعات")
+                }
+                val legacyRefs = legacyIds.map { queueCollection(uid).document(it) }
+                val toWrite = cleanedEntries.take(QueueSlotAllocator.MAX_SLOTS)
+
+                val writtenCount = db.runTransaction { tx ->
+                    val slotSnaps = readAllSlots(tx, uid)
+                    val legacySnaps = legacyRefs.map { tx.get(it) }
+
+                    // Delete surviving legacy random-ID documents atomically
+                    for (legacySnap in legacySnaps) {
+                        if (legacySnap.exists()) {
+                            tx.delete(legacySnap.reference)
+                        }
+                    }
+
+                    // Overwrite/create slots 0..(toWrite.size - 1) with guaranteed rotated itemInstanceId
+                    for (i in toWrite.indices) {
+                        val cleanAnswers = toWrite[i]
+                        val normalized = cleanAnswers.map {
+                            ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
+                        }
+                        val existingSlotSnap = slotSnaps[i]
+                        val previousInstanceId = if (existingSlotSnap.exists()) {
+                            existingSlotSnap.getString("itemInstanceId")
+                        } else {
+                            null
+                        }
+                        val payload = mapOf(
+                            "userId" to uid,
+                            "orderIndex" to i.toLong(),
+                            "promptLabel" to "السؤال ${i + 1}",
+                            "answers" to cleanAnswers,
+                            "normalizedAnswers" to normalized,
+                            "status" to QueueItemStatus.WAITING.name,
+                            "itemInstanceId" to QueueSlotAllocator.generateInstanceId(avoid = previousInstanceId),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        tx.set(existingSlotSnap.reference, payload)
+                    }
+
+                    // Remove any previously occupied slots beyond the replacement list
+                    for (j in toWrite.size until QueueSlotAllocator.MAX_SLOTS) {
+                        if (slotSnaps[j].exists()) {
+                            tx.delete(slotSnaps[j].reference)
+                        }
+                    }
+                    toWrite.size
+                }.await()
+                Result.success(writtenCount)
+            } else {
+                val migration = migrateLegacyQueueIfNeeded(uid).getOrThrow()
+                if (migration.overflowLegacyCount > 0) {
+                    throw IllegalStateException(
+                        "يحتوي الطابور على ${migration.overflowLegacyCount} سؤال قديم فوق الحد (40) — احذف الفائض أو اختر استبدال الطابور"
+                    )
+                }
+
+                val preSnap = queueCollection(uid).get().await()
+                val survivingLegacyIds = preSnap.documents
+                    .map { it.id }
+                    .filter { !QueueSlotAllocator.isValidSlotId(it) }
+                if (survivingLegacyIds.size > QueueSlotAllocator.MAX_SLOTS) {
+                    throw IllegalStateException(
+                        "تجاوز الطابور 40 سؤالاً بسبب عناصر قديمة — احذف الفائض أو اختر استبدال الطابور"
+                    )
+                }
+                val legacyRefs = survivingLegacyIds.map { queueCollection(uid).document(it) }
+
+                val createdCount = db.runTransaction { tx ->
+                    val slotSnaps = readAllSlots(tx, uid)
+                    val legacySnaps = legacyRefs.map { tx.get(it) }
+
+                    val occupiedSlotIds = HashSet<String>()
+                    val usedOrders = HashSet<Int>()
+                    for (snap in slotSnaps) {
+                        if (snap.exists()) {
+                            occupiedSlotIds.add(snap.id)
+                            snap.getLong("orderIndex")?.toInt()?.takeIf { it in 0 until QueueSlotAllocator.MAX_SLOTS }
+                                ?.let { usedOrders.add(it) }
+                        }
+                    }
+                    var survivingLegacyCount = 0
+                    for (snap in legacySnaps) {
+                        if (snap.exists()) {
+                            survivingLegacyCount++
+                            snap.getLong("orderIndex")?.toInt()?.takeIf { it in 0 until QueueSlotAllocator.MAX_SLOTS }
+                                ?.let { usedOrders.add(it) }
+                        }
+                    }
+
+                    val availableCapacity = (QueueSlotAllocator.MAX_SLOTS - occupiedSlotIds.size - survivingLegacyCount)
+                        .coerceAtLeast(0)
+                    if (availableCapacity == 0) {
+                        throw IllegalStateException("الطابور ممتلئ (40 سؤالاً) — اختر استبدال الطابور")
+                    }
+
+                    val freeSlots = (0 until QueueSlotAllocator.MAX_SLOTS)
+                        .filter { QueueSlotAllocator.slotDocId(it) !in occupiedSlotIds }
+                    val freeOrders = QueueSlotAllocator.freeOrderIndices(usedOrders)
+                    val limit = minOf(cleanedEntries.size, availableCapacity, freeSlots.size, freeOrders.size)
+                    if (limit == 0) {
+                        throw IllegalStateException("الطابور ممتلئ (40 سؤالاً) — اختر استبدال الطابور")
+                    }
+
+                    for (idx in 0 until limit) {
+                        val cleanAnswers = cleanedEntries[idx]
+                        val normalized = cleanAnswers.map {
+                            ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
+                        }
+                        val slot = freeSlots[idx]
+                        val order = freeOrders[idx]
+                        val docRef = queueCollection(uid).document(QueueSlotAllocator.slotDocId(slot))
+                        val payload = mapOf(
+                            "userId" to uid,
+                            "orderIndex" to order.toLong(),
+                            "promptLabel" to "السؤال ${order + 1}",
+                            "answers" to cleanAnswers,
+                            "normalizedAnswers" to normalized,
+                            "status" to QueueItemStatus.WAITING.name,
+                            "itemInstanceId" to QueueSlotAllocator.generateInstanceId(),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        tx.set(docRef, payload)
+                    }
+                    limit
+                }.await()
+                Result.success(createdCount)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -292,20 +660,37 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             path = docRef.path
             val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
             if (promptLabel != null) updates["promptLabel"] = promptLabel.trim().take(100)
-            if (orderIndex != null) {
-                require(orderIndex in 0..39) { "الترتيب خارج النطاق المسموح (0..39)" }
-                updates["orderIndex"] = orderIndex.toLong()
-            }
             if (status != null) updates["status"] = status.name
             if (answers != null) {
-                val cleanAnswers = answers.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(10)
+                val cleanAnswers = answers.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct().take(10)
                 require(cleanAnswers.isNotEmpty()) { "أدخل كلمة واحدة على الأقل" }
                 updates["answers"] = cleanAnswers
                 updates["normalizedAnswers"] = cleanAnswers.map {
-                    ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }
+                    ArabicNormalizer.normalize(it, smartArabic).ifEmpty { it.lowercase() }.take(120)
                 }
             }
-            docRef.update(updates).await()
+
+            if (orderIndex != null) {
+                require(orderIndex in 0 until QueueSlotAllocator.MAX_SLOTS) { "الترتيب خارج النطاق المسموح (0..39)" }
+                db.runTransaction { tx ->
+                    val slotSnaps = readAllSlots(tx, uid)
+                    val targetSnap = slotSnaps.firstOrNull { it.id == itemId } ?: tx.get(docRef)
+                    if (!targetSnap.exists()) {
+                        throw IllegalStateException("العنصر المطلوب تعديله غير موجود")
+                    }
+                    val conflict = slotSnaps.any {
+                        it.exists() && it.id != itemId && it.getLong("orderIndex")?.toInt() == orderIndex
+                    }
+                    if (conflict) {
+                        throw IllegalStateException("هذا الترتيب مستخدم بالفعل — أعد المحاولة")
+                    }
+                    updates["orderIndex"] = orderIndex.toLong()
+                    tx.update(docRef, updates)
+                }.await()
+            } else {
+                // Status/label/answer edits preserve itemInstanceId and createdAt without 40 extra slot reads
+                docRef.update(updates).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -324,18 +709,61 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/answer_queue"
         return try {
             val uid = requireUserId()
-            val batch = db.batch()
+            require(first.id.isNotBlank() && second.id.isNotBlank() && first.id != second.id) {
+                "لا يمكن تبديل السؤال مع نفسه"
+            }
+            require(firstNewIndex in 0 until QueueSlotAllocator.MAX_SLOTS && secondNewIndex in 0 until QueueSlotAllocator.MAX_SLOTS) {
+                "الترتيب خارج النطاق المسموح (0..39)"
+            }
+            require(firstNewIndex != secondNewIndex) { "لا يمكن تعيين نفس الترتيب لسؤالين" }
+
             val firstRef = queueCollection(uid).document(first.id)
             val secondRef = queueCollection(uid).document(second.id)
-            batch.update(
-                firstRef,
-                mapOf("orderIndex" to firstNewIndex.toLong(), "updatedAt" to FieldValue.serverTimestamp())
-            )
-            batch.update(
-                secondRef,
-                mapOf("orderIndex" to secondNewIndex.toLong(), "updatedAt" to FieldValue.serverTimestamp())
-            )
-            batch.commit().await()
+
+            db.runTransaction { tx ->
+                val slotSnaps = readAllSlots(tx, uid)
+                val firstSnap = slotSnaps.firstOrNull { it.id == first.id } ?: tx.get(firstRef)
+                val secondSnap = slotSnaps.firstOrNull { it.id == second.id } ?: tx.get(secondRef)
+
+                if (!firstSnap.exists() || !secondSnap.exists()) {
+                    throw IllegalStateException("تغيّر الطابور أثناء الترتيب — أعد المحاولة")
+                }
+
+                // Prefer authoritative server order indices inside the transaction when distinct
+                val authFirstOrder = firstSnap.getLong("orderIndex")?.toInt()
+                val authSecondOrder = secondSnap.getLong("orderIndex")?.toInt()
+                val targetFirstOrder: Int
+                val targetSecondOrder: Int
+                if (
+                    authFirstOrder != null && authSecondOrder != null &&
+                    authFirstOrder in 0 until QueueSlotAllocator.MAX_SLOTS &&
+                    authSecondOrder in 0 until QueueSlotAllocator.MAX_SLOTS &&
+                    authFirstOrder != authSecondOrder
+                ) {
+                    targetFirstOrder = authSecondOrder
+                    targetSecondOrder = authFirstOrder
+                } else {
+                    val otherUsed = slotSnaps
+                        .filter { it.exists() && it.id != first.id && it.id != second.id }
+                        .mapNotNull { it.getLong("orderIndex")?.toInt() }
+                        .toSet()
+                    if (firstNewIndex in otherUsed || secondNewIndex in otherUsed) {
+                        throw IllegalStateException("تعارض في ترتيب الأسئلة — أعد المحاولة")
+                    }
+                    targetFirstOrder = firstNewIndex
+                    targetSecondOrder = secondNewIndex
+                }
+
+                // Normal Branch 1 update preserves itemInstanceId and createdAt verbatim
+                tx.update(
+                    firstRef,
+                    mapOf("orderIndex" to targetFirstOrder.toLong(), "updatedAt" to FieldValue.serverTimestamp())
+                )
+                tx.update(
+                    secondRef,
+                    mapOf("orderIndex" to targetSecondOrder.toLong(), "updatedAt" to FieldValue.serverTimestamp())
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -376,10 +804,10 @@ class TaraqqubRepository(private val db: FirebaseFirestore) {
             path = docRef.path
             val winnerMaps = winners.take(10).map { w ->
                 mapOf(
-                    "rank" to w.rank.toLong(),
+                    "rank" to w.rank.coerceIn(1, 10).toLong(),
                     "username" to w.uniqueUsername.take(40),
                     "comment" to "",
-                    "deltaMs" to w.deltaFromStartMs
+                    "deltaMs" to w.deltaFromStartMs.coerceIn(0L, 86_400_000L)
                 )
             }
             val payload = mapOf(

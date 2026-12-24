@@ -17,8 +17,28 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isVerifiedGmailAuth() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email.lower().matches('^[a-z0-9.+_\\-]{1,64}@gmail\\.com$');
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidQueueSlotId(id) {
+      return id is string && id.matches('^slot_([0-9]|[1-3][0-9])$');
+    }
+
+    function isValidInstanceId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -33,20 +53,86 @@ service cloud.firestore {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isValidOptionalEmail(data) {
+      return !('email' in data) || (
+        data.email is string &&
+        data.email.size() >= 11 &&
+        data.email.size() <= 120 &&
+        data.email.lower().matches('^[a-z0-9.+_\\-]{1,64}@gmail\\.com$')
+      );
+    }
+
+    // Allows '@' inside path segment (e.g. https://www.tiktok.com/@username), forbids '@' and spaces in host.
+    // Blocks literal loopback/private IPv4 hosts and localhost (note: rules cannot inspect DNS resolution).
     function isValidOptionalHttpsUrl(data, field, maxLen) {
       return !(field in data) || (
         data[field] is string &&
         data[field].size() <= maxLen &&
-        (data[field] == '' || data[field].matches('^https://.*$'))
+        (
+          data[field] == '' || (
+            data[field].matches('^https://[a-zA-Z0-9\\-]+(\\.[a-zA-Z0-9\\-]+)+(:[0-9]{1,5})?(/[^\\s]*)?$') &&
+            !data[field].lower().matches('^https://(localhost|127\\.|0\\.|10\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.).*')
+          )
+        )
       );
     }
 
-    function isValidOptionalWssUrl(data, field, maxLen) {
+    // Validates EVERY token separated by comma, semicolon, whitespace, or newline.
+    // Host requires at least one dot and excludes '@' userinfo; path allows '@'.
+    // Blocks literal loopback/private IPv4 hosts and localhost (DNS rebinding cannot be enforced in rules).
+    function isValidOptionalWssUrlList(data, field, maxLen) {
       return !(field in data) || (
         data[field] is string &&
         data[field].size() <= maxLen &&
-        (data[field] == '' || data[field].matches('^wss://.*$'))
+        (
+          data[field] == '' || (
+            data[field].matches('^wss://[a-zA-Z0-9\\-]+(\\.[a-zA-Z0-9\\-]+)+(:[0-9]{1,5})?(/[^\\s,;]*)?([\\s,;]+wss://[a-zA-Z0-9\\-]+(\\.[a-zA-Z0-9\\-]+)+(:[0-9]{1,5})?(/[^\\s,;]*)?)*$') &&
+            !data[field].lower().matches('.*(^|[\\s,;])wss://(localhost|127\\.|0\\.|10\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.).*')
+          )
+        )
       );
+    }
+
+    // RE2 (?s)^.{1,N}$ fails closed on non-strings, enforces non-empty length <= N Unicode code points in linear time,
+    // and keeps 10-answer slot replacements safely under Firestore Rules' 1,000-expression limit.
+    function isValidStringList10(list, pattern) {
+      return list is list &&
+        list.size() >= 1 &&
+        list.size() <= 10 &&
+        (list.size() <= 0 || list[0].matches(pattern)) &&
+        (list.size() <= 1 || list[1].matches(pattern)) &&
+        (list.size() <= 2 || list[2].matches(pattern)) &&
+        (list.size() <= 3 || list[3].matches(pattern)) &&
+        (list.size() <= 4 || list[4].matches(pattern)) &&
+        (list.size() <= 5 || list[5].matches(pattern)) &&
+        (list.size() <= 6 || list[6].matches(pattern)) &&
+        (list.size() <= 7 || list[7].matches(pattern)) &&
+        (list.size() <= 8 || list[8].matches(pattern)) &&
+        (list.size() <= 9 || list[9].matches(pattern));
+    }
+
+    // Validates exact 4-key map shape, strict types, and bounds while staying under Firestore's 1,000-expression limit for 10 winners.
+    // Note: RE2 (?s)^.{0,N}$ fails closed on non-strings and bounds Unicode code points in linear time (matches newlines/Arabic).
+    function isValidWinner(w) {
+      return w is map && w.size() == 4 &&
+        w.rank is int && w.rank > 0 && w.rank < 11 &&
+        w.username.matches('(?s)^.{0,40}$') &&
+        w.comment.matches('(?s)^.{0,120}$') &&
+        w.deltaMs is int && w.deltaMs >= 0 && w.deltaMs <= 86400000;
+    }
+
+    function isValidWinnerList(tw, n) {
+      return n <= 10 &&
+        (n < 1 || isValidWinner(tw[0])) &&
+        (n < 2 || isValidWinner(tw[1])) &&
+        (n < 3 || isValidWinner(tw[2])) &&
+        (n < 4 || isValidWinner(tw[3])) &&
+        (n < 5 || isValidWinner(tw[4])) &&
+        (n < 6 || isValidWinner(tw[5])) &&
+        (n < 7 || isValidWinner(tw[6])) &&
+        (n < 8 || isValidWinner(tw[7])) &&
+        (n < 9 || isValidWinner(tw[8])) &&
+        (n < 10 || isValidWinner(tw[9]));
     }
 
     // --- Validation Helpers ---
@@ -57,34 +143,34 @@ service cloud.firestore {
         data.autoAdvanceQueue is bool &&
         data.smartArabicMatch is bool &&
         data.privacyMaskInQueue is bool &&
-        isValidOptionalString(data, 'email', 120) &&
+        isValidOptionalEmail(data) &&
         isValidOptionalString(data, 'tiktokUsername', 40) &&
         isValidOptionalHttpsUrl(data, 'developerTiktokUrl', 200) &&
-        isValidOptionalWssUrl(data, 'wssBridgeUrl', 240) &&
+        isValidOptionalWssUrlList(data, 'wssBridgeUrl', 240) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidQueueItem(data, userId) {
-      return data.userId is string && data.userId == userId &&
+      return data.userId == userId &&
         data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 39 &&
         data.promptLabel is string && data.promptLabel.size() <= 100 &&
-        data.answers is list && data.answers.size() >= 1 && data.answers.size() <= 10 &&
-        data.answers[0] is string &&
-        data.normalizedAnswers is list && data.normalizedAnswers.size() >= 1 && data.normalizedAnswers.size() <= 10 &&
-        data.normalizedAnswers[0] is string &&
+        isValidStringList10(data.answers, '(?s)^.{1,60}$') &&
+        isValidStringList10(data.normalizedAnswers, '(?s)^.{1,120}$') &&
+        data.answers.size() == data.normalizedAnswers.size() &&
         data.status in ['WAITING', 'ACTIVE', 'REVEALED', 'COMPLETED'] &&
+        (!('itemInstanceId' in data) || isValidInstanceId(data.itemInstanceId)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidRoundHistory(data, userId) {
-      return data.userId is string && data.userId == userId &&
+      return data.userId == userId &&
         data.promptLabel is string && data.promptLabel.size() <= 100 &&
-        data.revealedAnswer is string && data.revealedAnswer.size() >= 1 && data.revealedAnswer.size() <= 200 &&
+        data.revealedAnswer is string && data.revealedAnswer.size() > 0 && data.revealedAnswer.size() <= 200 &&
         data.tiktokUsername is string && data.tiktokUsername.size() <= 40 &&
         data.totalParticipants is int && data.totalParticipants >= 0 && data.totalParticipants <= 1000000 &&
-        data.topWinners is list && data.topWinners.size() <= 10 &&
+        data.topWinners is list && isValidWinnerList(data.topWinners, data.topWinners.size()) &&
         data.mode in ['LIVE', 'SIMULATION'] &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -95,9 +181,10 @@ service cloud.firestore {
       allow list: if false;
 
       allow create: if isOwner(userId) &&
+        isVerifiedGmailAuth() &&
         isValidId(userId) &&
         incoming().keys().hasAll([
-          'userId', 'displayName', 'showAvatars', 'autoAdvanceQueue',
+          'userId', 'displayName', 'email', 'showAvatars', 'autoAdvanceQueue',
           'smartArabicMatch', 'privacyMaskInQueue', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
@@ -105,69 +192,107 @@ service cloud.firestore {
           'wssBridgeUrl', 'showAvatars', 'autoAdvanceQueue', 'smartArabicMatch',
           'privacyMaskInQueue', 'createdAt', 'updatedAt'
         ]) &&
-        isValidUserProfile(incoming(), userId);
+        isValidUserProfile(incoming(), userId) &&
+        incoming().email == authEmailLower();
 
+      // Action-based update:
+      // 1) Normal settings update keeps email strictly immutable (supports legacy normalized emails).
+      // 2) One-time self-healing upgrade lets an existing account update ONLY email + updatedAt to authEmailLower().
       allow update: if isOwner(userId) &&
+        isVerifiedGmailAuth() &&
         isValidId(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'email', 'tiktokUsername', 'developerTiktokUrl',
-          'wssBridgeUrl', 'showAvatars', 'autoAdvanceQueue', 'smartArabicMatch',
-          'privacyMaskInQueue', 'updatedAt'
-        ]);
+        incoming().createdAt == existing().createdAt && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'tiktokUsername', 'developerTiktokUrl',
+              'wssBridgeUrl', 'showAvatars', 'autoAdvanceQueue', 'smartArabicMatch',
+              'privacyMaskInQueue', 'updatedAt'
+            ]) &&
+            ((!('email' in existing()) && !('email' in incoming())) ||
+             (('email' in existing()) && ('email' in incoming()) && incoming().email == existing().email))
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']) &&
+            (!('email' in existing()) || existing().email != authEmailLower()) &&
+            'email' in incoming() &&
+            incoming().email == authEmailLower()
+          )
+        );
 
+      // Keep delete owner-only so edge-case accounts can still remove their own data.
       allow delete: if isOwner(userId) && isValidId(userId);
 
-      // Subcollection: 40-answer broadcast queue
+      // Subcollection: 40-slot broadcast queue (slot_0 .. slot_39)
       match /answer_queue/{itemId} {
-        allow get: if isOwner(userId) && isValidId(itemId);
-        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && isValidId(userId);
 
-        allow create: if isOwner(userId) &&
-          isValidId(itemId) &&
+        // New items MUST use deterministic slot IDs (slot_0..slot_39) and include itemInstanceId.
+        allow create: if isVerifiedGmailAuth() &&
+          request.auth.uid == userId &&
+          isValidId(userId) &&
+          isValidQueueSlotId(itemId) &&
+          incoming().size() == 9 &&
           incoming().keys().hasAll([
             'userId', 'orderIndex', 'promptLabel', 'answers',
-            'normalizedAnswers', 'status', 'createdAt', 'updatedAt'
-          ]) &&
-          incoming().keys().hasOnly([
-            'userId', 'orderIndex', 'promptLabel', 'answers',
-            'normalizedAnswers', 'status', 'createdAt', 'updatedAt'
+            'normalizedAnswers', 'status', 'itemInstanceId', 'createdAt', 'updatedAt'
           ]) &&
           isValidQueueItem(incoming(), userId);
 
-        allow update: if isOwner(userId) &&
+        // Action-based update:
+        // 1) Normal edit/reorder/status update (works on both slot and legacy items; preserves itemInstanceId & createdAt).
+        // 2) Slot replacement (overwriting an occupied slot_k with a brand new question) MUST rotate itemInstanceId.
+        allow update: if isVerifiedGmailAuth() &&
+          request.auth.uid == userId &&
+          isValidId(userId) &&
           isValidId(itemId) &&
           isValidQueueItem(incoming(), userId) &&
-          incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'orderIndex', 'promptLabel', 'answers', 'normalizedAnswers', 'status', 'updatedAt'
-          ]);
+          incoming().userId == existing().userId && (
+            (
+              incoming().createdAt == existing().createdAt &&
+              ((!('itemInstanceId' in existing()) && !('itemInstanceId' in incoming())) ||
+               (('itemInstanceId' in existing()) && ('itemInstanceId' in incoming()) && incoming().itemInstanceId == existing().itemInstanceId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'orderIndex', 'promptLabel', 'answers', 'normalizedAnswers', 'status', 'updatedAt'
+              ])
+            ) ||
+            (
+              isValidQueueSlotId(itemId) &&
+              incoming().size() == 9 &&
+              incoming().keys().hasAll([
+                'userId', 'orderIndex', 'promptLabel', 'answers',
+                'normalizedAnswers', 'status', 'itemInstanceId', 'createdAt', 'updatedAt'
+              ]) &&
+              (!('itemInstanceId' in existing()) || incoming().itemInstanceId != existing().itemInstanceId) &&
+              incoming().createdAt != existing().createdAt &&
+              incoming().status == 'WAITING'
+            )
+          );
 
-        allow delete: if isOwner(userId) && isValidId(itemId);
+        // Legacy random-ID documents remain deletable for migration and cleanup.
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
       }
 
       // Subcollection: immutable completed round history
       match /rounds/{roundId} {
-        allow get: if isOwner(userId) && isValidId(roundId);
-        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(roundId);
+        allow list: if isOwner(userId) && isValidId(userId);
 
-        allow create: if isOwner(userId) &&
+        allow create: if isVerifiedGmailAuth() &&
+          request.auth.uid == userId &&
+          isValidId(userId) &&
           isValidId(roundId) &&
-          incoming().keys().hasAll([
+          request.resource.data.size() == 8 &&
+          request.resource.data.keys().hasAll([
             'userId', 'promptLabel', 'revealedAnswer', 'tiktokUsername',
             'totalParticipants', 'topWinners', 'mode', 'createdAt'
           ]) &&
-          incoming().keys().hasOnly([
-            'userId', 'promptLabel', 'revealedAnswer', 'tiktokUsername',
-            'totalParticipants', 'topWinners', 'mode', 'createdAt'
-          ]) &&
-          isValidRoundHistory(incoming(), userId);
+          isValidRoundHistory(request.resource.data, userId);
 
         allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(roundId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(roundId);
       }
     }
   }
